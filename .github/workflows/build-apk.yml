@@ -75,6 +75,17 @@ jobs:
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
 
+      - name: Package complete source ZIP
+        run: git archive --format=zip --output=AI-Video-Studio-source.zip HEAD
+
+      - name: Upload source ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-Video-Studio-source
+          path: AI-Video-Studio-source.zip
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
