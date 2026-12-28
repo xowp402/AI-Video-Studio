@@ -2,6 +2,7 @@ package com.aivideostudio
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
 import android.os.Environment
@@ -108,7 +109,19 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
         ) { Text(if (busy) "در حال ساخت…" else "ساخت و ذخیره ویدیو") }
 
         Text(status, color = MaterialTheme.colorScheme.secondary)
-        savedUri?.let { Text("فایل ذخیره‌شده: $it", style = MaterialTheme.typography.bodySmall) }
+        savedUri?.let { uri ->
+            Text("فایل ذخیره‌شده: $uri", style = MaterialTheme.typography.bodySmall)
+            Button(
+                onClick = {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "video/mp4")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(intent)
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("پخش ویدیوی ساخته‌شده") }
+        }
         Text("نکته: در نسخه فعلی، موتور از سرویس‌دهندهٔ تنظیم‌شده در محیط سرور برای طراحی سناریو استفاده می‌کند. این بخش هنوز رندر کاملاً آفلاین روی خود گوشی نیست.", style = MaterialTheme.typography.bodySmall)
     }
 }
