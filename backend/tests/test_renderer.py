@@ -105,3 +105,23 @@ def test_generate_requires_https_for_app_provider_credentials():
     with pytest.raises(HTTPException) as error:
         main.generate(request, BackgroundTasks())
     assert error.value.status_code == 422
+
+
+
+def test_generate_rejects_non_https_fallback_provider():
+    import pytest
+    from fastapi import BackgroundTasks, HTTPException
+    from app import main
+
+    request = main.GenerateRequest(
+        prompt="یک ویدیوی آموزشی بساز",
+        provider_base_url="https://primary.example/v1",
+        provider_api_key="temporary-primary-key",
+        provider_model="primary-model",
+        fallback_base_url="http://backup.example/v1",
+        fallback_api_key="temporary-backup-key",
+        fallback_model="backup-model",
+    )
+    with pytest.raises(HTTPException) as error:
+        main.generate(request, BackgroundTasks())
+    assert error.value.status_code == 422
