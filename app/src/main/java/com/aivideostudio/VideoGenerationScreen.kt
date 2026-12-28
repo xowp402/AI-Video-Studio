@@ -1,0 +1,190 @@
+package com.aivideostudio
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.provider.MediaStore
+import android.os.Environment
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+@Composable
+fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
+    val prefs = remember { context.getSharedPreferences("avs_video_engine", Context.MODE_PRIVATE) }
+    var engineUrl by remember { mutableStateOf(prefs.getString("base_url", "http://10.0.2.2:8765") ?: "http://10.0.2.2:8765") }
+    var prompt by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("آدرس موتور ویدیوساز را وارد کن. برای سرور روی همان شبکه، آدرس IP رایانه و پورت 8765 را بنویس.") }
+    var busy by remember { mutableStateOf(false) }
+    var savedUri by remember { mutableStateOf<Uri?>(null) }
+    val scope = rememberCoroutineScope()
+
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("ساخت ویدیو واقعی", style = MaterialTheme.typography.titleLarge)
+        Text("این بخش به موتور رندر Python و FFmpeg وصل می‌شود. موتور باید روی رایانه یا سرور اجرا و از گوشی قابل دسترسی باشد.")
+        OutlinedTextField(
+            value = engineUrl,
+            onValueChange = { engineUrl = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("آدرس موتور (Base URL)") },
+            singleLine = true,
+            enabled = !busy
+        )
+        Button(
+            onClick = {
+                scope.launch {
+                    busy = true
+                    status = "در حال بررسی سلامت موتور…"
+                    status = try {
+                        withContext(Dispatchers.IO) { checkEngine(engineUrl) }
+                        prefs.edit().putString("base_url", engineUrl.trim().trimEnd('/')).apply()
+                        "موتور در دسترس است."
+                    } catch (e: Exception) {
+                        "اتصال برقرار نشد: " + (e.message ?: "خطای نامشخص")
+                    }
+                    busy = false
+                }
+            },
+            enabled = !busy && engineUrl.isNotBlank(),
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("بررسی اتصال موتور") }
+
+        OutlinedTextField(
+            value = prompt,
+            onValueChange = { prompt = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("توضیح ویدیوی موردنظر") },
+            placeholder = { Text("مثلاً یک ویدیوی آموزشی فارسی درباره چرخه آب، با گویندگی و زیرنویس…") },
+            minLines = 4,
+            enabled = !busy
+        )
+        Button(
+            onClick = {
+                val base = engineUrl.trim().trimEnd('/')
+                val idea = prompt.trim()
+                scope.launch {
+                    busy = true
+                    savedUri = null
+                    status = "در حال طراحی سناریو، ساخت صحنه‌ها و رندر MP4؛ این کار ممکن است چند دقیقه طول بکشد…"
+                    try {
+                        val uri = withContext(Dispatchers.IO) { generateAndSave(context, base, idea) }
+                        savedUri = uri
+                        status = "ویدیو ساخته و در پوشه Movies/AI Video Studio ذخیره شد."
+                    } catch (e: Exception) {
+                        status = "ساخت ویدیو ناموفق بود: " + (e.message ?: "خطای نامشخص")
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+            enabled = !busy && prompt.trim().length >= 5 && engineUrl.isNotBlank(),
+            modifier = Modifier.fillMaxWidth()
+        ) { Text(if (busy) "در حال ساخت…" else "ساخت و ذخیره ویدیو") }
+
+        Text(status, color = MaterialTheme.colorScheme.secondary)
+        savedUri?.let { Text("فایل ذخیره‌شده: $it", style = MaterialTheme.typography.bodySmall) }
+        Text("نکته: در نسخه فعلی، موتور از سرویس‌دهندهٔ تنظیم‌شده در محیط سرور برای طراحی سناریو استفاده می‌کند. این بخش هنوز رندر کاملاً آفلاین روی خود گوشی نیست.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+private fun checkEngine(baseUrl: String) {
+    val connection = URL(baseUrl.trimEnd('/') + "/health").openConnection() as HttpURLConnection
+    connection.connectTimeout = 10000
+    connection.readTimeout = 10000
+    try {
+        val code = connection.responseCode
+        val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299 || JSONObject(body).optString("status") != "ok") {
+            throw IllegalStateException("HTTP $code: $body")
+        }
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun generateAndSave(context: Context, baseUrl: String, prompt: String): Uri {
+    val request = URL(baseUrl + "/v1/generate").openConnection() as HttpURLConnection
+    request.requestMethod = "POST"
+    request.connectTimeout = 20000
+    request.readTimeout = 900000
+    request.doOutput = true
+    request.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+    request.outputStream.use {
+        it.write(JSONObject().put("prompt", prompt).put("qa_passes", 1).toString().toByteArray(Charsets.UTF_8))
+    }
+    val code = request.responseCode
+    val response = (if (code in 200..299) request.inputStream else request.errorStream)
+        ?.bufferedReader()?.use { it.readText() }.orEmpty()
+    request.disconnect()
+    if (code !in 200..299) {
+        val detail = runCatching { JSONObject(response).optString("detail") }.getOrNull()
+        throw IllegalStateException("HTTP $code: " + (detail?.ifBlank { null } ?: response.take(600)))
+    }
+    val videoPath = JSONObject(response).optString("video_url")
+    if (videoPath.isBlank()) throw IllegalStateException("پاسخ موتور نشانی فایل ویدیو ندارد.")
+
+    val videoUrl = if (videoPath.startsWith("http://") || videoPath.startsWith("https://")) {
+        videoPath
+    } else {
+        baseUrl + "/" + videoPath.trimStart('/')
+    }
+    val download = URL(videoUrl).openConnection() as HttpURLConnection
+    download.connectTimeout = 20000
+    download.readTimeout = 180000
+    val downloadCode = download.responseCode
+    if (downloadCode !in 200..299) {
+        val detail = download.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        download.disconnect()
+        throw IllegalStateException("دریافت MP4 ناموفق بود: HTTP $downloadCode $detail")
+    }
+
+    val values = ContentValues().apply {
+        put(MediaStore.Video.Media.DISPLAY_NAME, "AI-Video-Studio-${System.currentTimeMillis()}.mp4")
+        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+        put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/AI Video Studio")
+        put(MediaStore.Video.Media.IS_PENDING, 1)
+    }
+    val resolver = context.contentResolver
+    val outputUri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+        ?: throw IllegalStateException("امکان ایجاد فایل در حافظه گوشی وجود ندارد.")
+    try {
+        val output = resolver.openOutputStream(outputUri)
+            ?: throw IllegalStateException("امکان نوشتن فایل ویدیو وجود ندارد.")
+        download.inputStream.use { input -> output.use { input.copyTo(it) } }
+        values.clear()
+        values.put(MediaStore.Video.Media.IS_PENDING, 0)
+        resolver.update(outputUri, values, null, null)
+        return outputUri
+    } catch (e: Exception) {
+        resolver.delete(outputUri, null, null)
+        throw e
+    } finally {
+        download.disconnect()
+    }
+}
