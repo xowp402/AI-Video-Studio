@@ -107,8 +107,8 @@ def generate(req: GenerateRequest, background_tasks: BackgroundTasks):
         if not all(value and value.strip() for value in provider_values):
             raise HTTPException(status_code=422, detail="Provider URL, API key, and model must all be supplied together.")
         parsed = urlsplit(req.provider_base_url)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            raise HTTPException(status_code=422, detail="Provider URL must be a valid HTTP or HTTPS URL.")
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise HTTPException(status_code=422, detail="Provider URL must use HTTPS when API credentials are supplied by the app.")
         provider_config = ProviderConfig(
             base_url=req.provider_base_url.rstrip("/"),
             api_key=req.provider_api_key,
