@@ -92,9 +92,10 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
                     savedUri = null
                     status = "در حال طراحی سناریو، ساخت صحنه‌ها و رندر MP4؛ این کار ممکن است چند دقیقه طول بکشد…"
                     try {
-                        val uri = withContext(Dispatchers.IO) { generateAndSave(context, base, idea) }
-                        savedUri = uri
-                        status = "ویدیو ساخته و در پوشه Movies/AI Video Studio ذخیره شد."
+                        val result = withContext(Dispatchers.IO) { generateAndSave(context, base, idea) }
+                        savedUri = result.uri
+                        val voice = if (result.audioIncluded) "همراه گویندگی" else "بدون گویندگی"
+                        status = "ویدیوی «${result.title}» با ${result.sceneCount} صحنه، $voice ساخته و ذخیره شد."
                     } catch (e: Exception) {
                         status = "ساخت ویدیو ناموفق بود: " + (e.message ?: "خطای نامشخص")
                     } finally {
@@ -128,7 +129,14 @@ private fun checkEngine(baseUrl: String) {
     }
 }
 
-private fun generateAndSave(context: Context, baseUrl: String, prompt: String): Uri {
+private data class VideoSaveResult(
+    val uri: Uri,
+    val title: String,
+    val sceneCount: Int,
+    val audioIncluded: Boolean
+)
+
+private fun generateAndSave(context: Context, baseUrl: String, prompt: String): VideoSaveResult {
     val request = URL(baseUrl + "/v1/generate").openConnection() as HttpURLConnection
     request.requestMethod = "POST"
     request.connectTimeout = 20000
@@ -146,8 +154,13 @@ private fun generateAndSave(context: Context, baseUrl: String, prompt: String): 
         val detail = runCatching { JSONObject(response).optString("detail") }.getOrNull()
         throw IllegalStateException("HTTP $code: " + (detail?.ifBlank { null } ?: response.take(600)))
     }
-    val videoPath = JSONObject(response).optString("video_url")
+    val result = JSONObject(response)
+    val videoPath = result.optString("video_url")
     if (videoPath.isBlank()) throw IllegalStateException("پاسخ موتور نشانی فایل ویدیو ندارد.")
+    val plan = result.optJSONObject("plan")
+    val title = plan?.optString("title")?.takeIf { !it.isNullOrBlank() } ?: "ویدیوی جدید"
+    val sceneCount = plan?.optJSONArray("scenes")?.length() ?: 0
+    val audioIncluded = result.optBoolean("audio_included", false)
 
     val videoUrl = if (videoPath.startsWith("http://") || videoPath.startsWith("https://")) {
         videoPath
@@ -180,7 +193,7 @@ private fun generateAndSave(context: Context, baseUrl: String, prompt: String): 
         values.clear()
         values.put(MediaStore.Video.Media.IS_PENDING, 0)
         resolver.update(outputUri, values, null, null)
-        return outputUri
+        return VideoSaveResult(outputUri, title, sceneCount, audioIncluded)
     } catch (e: Exception) {
         resolver.delete(outputUri, null, null)
         throw e
