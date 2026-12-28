@@ -5,6 +5,9 @@ import uuid
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from urllib.parse import urlsplit
+
+from .config import ProviderConfig
 
 from .prompt_engine import create_plan
 from .video.renderer import render_video
@@ -20,6 +23,9 @@ JOBS_LOCK = Lock()
 class GenerateRequest(BaseModel):
     prompt: str = Field(min_length=5, max_length=12000)
     qa_passes: int = Field(default=1, ge=0, le=4)
+    provider_base_url: str | None = Field(default=None, max_length=2048)
+    provider_api_key: str | None = Field(default=None, max_length=2048)
+    provider_model: str | None = Field(default=None, max_length=256)
 
 
 def _update_job(job_id: str, **values):
@@ -28,13 +34,13 @@ def _update_job(job_id: str, **values):
             JOBS[job_id].update(values)
 
 
-def _process_job(job_id: str, prompt: str, qa_passes: int):
+def _process_job(job_id: str, prompt: str, qa_passes: int, provider_config: ProviderConfig | None = None):
     silent_output = OUTPUT_DIR / f"{job_id}_silent.mp4"
     audio_path = OUTPUT_DIR / f"{job_id}.mp3"
     final_output = OUTPUT_DIR / f"{job_id}.mp4"
     try:
         _update_job(job_id, status="planning", progress=5, message="در حال طراحی سناریو")
-        plan = create_plan(prompt, qa_passes)
+        plan = create_plan(prompt, qa_passes, provider_config) if provider_config else create_plan(prompt, qa_passes)
         _update_job(job_id, status="rendering", progress=20, message="سناریو آماده شد؛ رندر صحنه‌ها آغاز شد")
         render_video(
             plan,
@@ -95,6 +101,19 @@ def health():
 
 @app.post("/v1/generate", status_code=202)
 def generate(req: GenerateRequest, background_tasks: BackgroundTasks):
+    provider_values = (req.provider_base_url, req.provider_api_key, req.provider_model)
+    provider_config = None
+    if any(value is not None for value in provider_values):
+        if not all(value and value.strip() for value in provider_values):
+            raise HTTPException(status_code=422, detail="Provider URL, API key, and model must all be supplied together.")
+        parsed = urlsplit(req.provider_base_url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise HTTPException(status_code=422, detail="Provider URL must be a valid HTTP or HTTPS URL.")
+        provider_config = ProviderConfig(
+            base_url=req.provider_base_url.rstrip("/"),
+            api_key=req.provider_api_key,
+            model=req.provider_model,
+        )
     job_id = uuid.uuid4().hex[:12]
     with JOBS_LOCK:
         JOBS[job_id] = {
@@ -103,7 +122,7 @@ def generate(req: GenerateRequest, background_tasks: BackgroundTasks):
             "progress": 0,
             "message": "در صف ساخت ویدیو",
         }
-    background_tasks.add_task(_process_job, job_id, req.prompt, req.qa_passes)
+    background_tasks.add_task(_process_job, job_id, req.prompt, req.qa_passes, provider_config)
     return {"job_id": job_id, "status": "queued", "status_url": f"/v1/jobs/{job_id}"}
 
 
