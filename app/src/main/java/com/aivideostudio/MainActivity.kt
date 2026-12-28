@@ -456,6 +456,8 @@ private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifi
     var showKey by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("کلید API فقط روی همین دستگاه ذخیره می‌شود.") }
     var busy by remember { mutableStateOf(false) }
+    var availableModels by remember { mutableStateOf(emptyList<String>()) }
+    var modelMenuOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     Column(
@@ -487,6 +489,54 @@ private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifi
             value = model, onValueChange = { model = it }, modifier = Modifier.fillMaxWidth(),
             label = { Text("نام مدل") }, singleLine = true, enabled = !busy
         )
+        Button(
+            onClick = {
+                val config = ProviderConfig(baseUrl.trim().trimEnd('/'), apiKey.trim(), model.trim())
+                if (config.baseUrl.isBlank() || config.apiKey.isBlank()) {
+                    status = "برای دریافت فهرست مدل‌ها، آدرس و کلید API را وارد کن."
+                } else {
+                    busy = true
+                    status = "در حال دریافت فهرست مدل‌های قابل دسترس…"
+                    scope.launch {
+                        try {
+                            val found = withContext(Dispatchers.IO) { ProviderApi.listModels(config) }
+                            availableModels = found
+                            if (found.isNotEmpty() && found.none { it.equals(model, ignoreCase = true) }) {
+                                model = chooseDefaultModel(found)
+                            }
+                            status = if (found.isEmpty()) "سرویس‌دهنده فهرست مدل خالی برگرداند."
+                                else "فهرست " + found.size + " مدل دریافت شد. مدل پیشنهادی: " + model
+                        } catch (e: Exception) {
+                            status = "دریافت مدل‌ها ناموفق بود: " + (e.message ?: "خطای نامشخص")
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text(if (busy) "در حال دریافت…" else "دریافت مدل‌ها و انتخاب خودکار") }
+        Box {
+            androidx.compose.material3.TextButton(
+                onClick = { modelMenuOpen = true },
+                enabled = !busy && availableModels.isNotEmpty()
+            ) { Text("انتخاب دستی از فهرست مدل‌ها (" + availableModels.size + ")") }
+            androidx.compose.material3.DropdownMenu(
+                expanded = modelMenuOpen,
+                onDismissRequest = { modelMenuOpen = false }
+            ) {
+                availableModels.take(100).forEach { item ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(item) },
+                        onClick = {
+                            model = item
+                            modelMenuOpen = false
+                        }
+                    )
+                }
+            }
+        }
         TextButtonLike(text = if (showKey) "پنهان‌کردن کلید" else "نمایش کلید", enabled = !busy) { showKey = !showKey }
         Button(
             onClick = {
@@ -651,9 +701,49 @@ private fun readLimitedBytes(input: InputStream, maxBytes: Int): ByteArray {
     return output.toByteArray()
 }
 
+private fun chooseDefaultModel(models: List<String>): String {
+    val preferences = listOf(
+        "gpt-4o-mini",
+        "deepseek-chat",
+        "llama-3.3-70b-versatile",
+        "openai/gpt-4o-mini",
+        "google/gemini-2.0-flash-001",
+        "claude-3-5-haiku"
+    )
+    return preferences.firstNotNullOfOrNull { preferred ->
+        models.firstOrNull { it.equals(preferred, ignoreCase = true) }
+    } ?: models.first()
+}
+
 private object ProviderApi {
     fun test(config: ProviderConfig) {
         request(config, JSONArray().put(JSONObject().put("role", "user").put("content", "Reply with OK.")), 8)
+    }
+
+    fun listModels(config: ProviderConfig): List<String> {
+        if (config.apiKey.isBlank()) throw IllegalStateException("کلید API وارد نشده است.")
+        val connection = URL(config.baseUrl.trimEnd('/') + "/models").openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = 20000
+        connection.readTimeout = 45000
+        connection.setRequestProperty("Authorization", "Bearer " + config.apiKey)
+        try {
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("HTTP $code: " + body.take(400))
+            }
+            val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
+            return buildList {
+                for (i in 0 until data.length()) {
+                    val id = data.optJSONObject(i)?.optString("id").orEmpty()
+                    if (id.isNotBlank()) add(id)
+                }
+            }.distinct().sorted()
+        } finally {
+            connection.disconnect()
+        }
     }
 
     fun chat(context: Context, config: ProviderConfig, history: List<ChatMessage>): String {
