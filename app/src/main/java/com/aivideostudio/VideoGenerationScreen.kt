@@ -18,6 +18,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -50,6 +51,7 @@ private data class VideoHistoryItem(
 fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
     val prefs = remember { context.getSharedPreferences("avs_video_engine", Context.MODE_PRIVATE) }
     var engineUrl by remember { mutableStateOf(prefs.getString("base_url", "http://10.0.2.2:8765") ?: "http://10.0.2.2:8765") }
+    var engineToken by remember { mutableStateOf(EngineTokenStore.load(context)) }
     var prompt by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("آدرس موتور ویدیوساز را وارد کن. موتور باید روی رایانه یا سرور اجرا و از گوشی قابل دسترسی باشد.") }
     var busy by remember { mutableStateOf(false) }
@@ -74,14 +76,24 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
             singleLine = true,
             enabled = !busy
         )
+        OutlinedTextField(
+            value = engineToken,
+            onValueChange = { engineToken = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("توکن امنیتی موتور (در صورت فعال‌بودن روی سرور)") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            enabled = !busy
+        )
         Button(
             onClick = {
                 scope.launch {
                     busy = true
                     status = "در حال بررسی سلامت موتور…"
                     try {
-                        withContext(Dispatchers.IO) { checkEngine(engineUrl) }
+                        withContext(Dispatchers.IO) { checkEngine(engineUrl, engineToken) }
                         prefs.edit().putString("base_url", engineUrl.trim().trimEnd('/')).apply()
+                        EngineTokenStore.save(context, engineToken)
                         status = "موتور در دسترس است."
                     } catch (e: Exception) {
                         status = "اتصال برقرار نشد: " + (e.message ?: "خطای نامشخص")
@@ -124,12 +136,12 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
                             status = "برای امنیت، تنظیمات API فقط وقتی به موتور فرستاده می‌شوند که نشانی موتور محلی/HTTPS و نشانی سرویس‌دهنده HTTPS باشد؛ در غیر این صورت موتور از تنظیمات محیطی خودش استفاده می‌کند."
                         }
                         val providerForEngine = if (canTransferProvider) savedProvider else null
-                        val jobId = withContext(Dispatchers.IO) { submitGeneration(base, idea, providerForEngine) }
+                        val jobId = withContext(Dispatchers.IO) { submitGeneration(base, idea, providerForEngine, engineToken) }
                         var finished: JSONObject? = null
                         var attempts = 0
                         while (finished == null && attempts < 900) {
                             delay(2000)
-                            val job = withContext(Dispatchers.IO) { readJob(base, jobId) }
+                            val job = withContext(Dispatchers.IO) { readJob(base, jobId, engineToken) }
                             progress = (job.optInt("progress", 0).coerceIn(0, 100) / 100f)
                             status = "${job.optString("message", "در حال پردازش")} — ${(progress * 100).toInt()}٪"
                             when (job.optString("status")) {
@@ -140,7 +152,7 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
                         }
                         val result = finished ?: throw IllegalStateException("زمان انتظار برای ساخت ویدیو بیش از حد شد. شناسه کار: $jobId")
                         status = "ویدیو آماده شد؛ در حال دریافت فایل MP4…"
-                        val saved = withContext(Dispatchers.IO) { downloadAndSave(context, base, result) }
+                        val saved = withContext(Dispatchers.IO) { downloadAndSave(context, base, result, engineToken) }
                         savedUri = saved.uri
                         history.add(0, VideoHistoryItem(
                             uri = saved.uri.toString(),
@@ -198,10 +210,11 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
     }
 }
 
-private fun checkEngine(baseUrl: String) {
+private fun checkEngine(baseUrl: String, engineToken: String) {
     val connection = URL(baseUrl.trimEnd('/') + "/health").openConnection() as HttpURLConnection
     connection.connectTimeout = 10000
     connection.readTimeout = 10000
+    if (engineToken.isNotBlank()) connection.setRequestProperty("X-AVS-Engine-Token", engineToken)
     try {
         val code = connection.responseCode
         val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
@@ -228,13 +241,14 @@ private fun canSafelySendProviderConfig(baseUrl: String): Boolean {
     return scheme == "https" || (scheme == "http" && host in setOf("localhost", "127.0.0.1", "10.0.2.2", "::1"))
 }
 
-private fun submitGeneration(baseUrl: String, prompt: String, provider: ProviderConfig?): String {
+private fun submitGeneration(baseUrl: String, prompt: String, provider: ProviderConfig?, engineToken: String): String {
     val request = URL(baseUrl + "/v1/generate").openConnection() as HttpURLConnection
     request.requestMethod = "POST"
     request.connectTimeout = 20000
     request.readTimeout = 30000
     request.doOutput = true
     request.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+    if (engineToken.isNotBlank()) request.setRequestProperty("X-AVS-Engine-Token", engineToken)
     val payload = JSONObject().put("prompt", prompt).put("qa_passes", 1)
     provider?.let { config ->
         payload.put("provider_base_url", config.baseUrl)
@@ -258,10 +272,11 @@ private fun submitGeneration(baseUrl: String, prompt: String, provider: Provider
         ?: throw IllegalStateException("سرور شناسه کار را برنگرداند.")
 }
 
-private fun readJob(baseUrl: String, jobId: String): JSONObject {
+private fun readJob(baseUrl: String, jobId: String, engineToken: String): JSONObject {
     val connection = URL("$baseUrl/v1/jobs/$jobId").openConnection() as HttpURLConnection
     connection.connectTimeout = 15000
     connection.readTimeout = 20000
+    if (engineToken.isNotBlank()) connection.setRequestProperty("X-AVS-Engine-Token", engineToken)
     try {
         val code = connection.responseCode
         val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
@@ -273,7 +288,7 @@ private fun readJob(baseUrl: String, jobId: String): JSONObject {
     }
 }
 
-private fun downloadAndSave(context: Context, baseUrl: String, result: JSONObject): VideoSaveResult {
+private fun downloadAndSave(context: Context, baseUrl: String, result: JSONObject, engineToken: String): VideoSaveResult {
     val videoPath = result.optString("video_url")
     if (videoPath.isBlank()) throw IllegalStateException("پاسخ موتور نشانی فایل ویدیو ندارد.")
     val videoUrl = if (videoPath.startsWith("http://") || videoPath.startsWith("https://")) {
@@ -284,6 +299,7 @@ private fun downloadAndSave(context: Context, baseUrl: String, result: JSONObjec
     val download = URL(videoUrl).openConnection() as HttpURLConnection
     download.connectTimeout = 20000
     download.readTimeout = 180000
+    if (engineToken.isNotBlank()) download.setRequestProperty("X-AVS-Engine-Token", engineToken)
     val downloadCode = download.responseCode
     if (downloadCode !in 200..299) {
         val detail = download.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
