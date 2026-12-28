@@ -26,6 +26,9 @@ class GenerateRequest(BaseModel):
     provider_base_url: str | None = Field(default=None, max_length=2048)
     provider_api_key: str | None = Field(default=None, max_length=2048)
     provider_model: str | None = Field(default=None, max_length=256)
+    fallback_base_url: str | None = Field(default=None, max_length=2048)
+    fallback_api_key: str | None = Field(default=None, max_length=2048)
+    fallback_model: str | None = Field(default=None, max_length=256)
 
 
 def _update_job(job_id: str, **values):
@@ -102,17 +105,27 @@ def health():
 @app.post("/v1/generate", status_code=202)
 def generate(req: GenerateRequest, background_tasks: BackgroundTasks):
     provider_values = (req.provider_base_url, req.provider_api_key, req.provider_model)
+    fallback_values = (req.fallback_base_url, req.fallback_api_key, req.fallback_model)
     provider_config = None
-    if any(value is not None for value in provider_values):
+    if any(value is not None for value in provider_values + fallback_values):
         if not all(value and value.strip() for value in provider_values):
             raise HTTPException(status_code=422, detail="Provider URL, API key, and model must all be supplied together.")
         parsed = urlsplit(req.provider_base_url)
         if parsed.scheme != "https" or not parsed.netloc:
             raise HTTPException(status_code=422, detail="Provider URL must use HTTPS when API credentials are supplied by the app.")
+        if any(value is not None for value in fallback_values):
+            if not all(value and value.strip() for value in fallback_values):
+                raise HTTPException(status_code=422, detail="Fallback URL, API key, and model must all be supplied together.")
+            fallback_parsed = urlsplit(req.fallback_base_url)
+            if fallback_parsed.scheme != "https" or not fallback_parsed.netloc:
+                raise HTTPException(status_code=422, detail="Fallback provider URL must use HTTPS.")
         provider_config = ProviderConfig(
             base_url=req.provider_base_url.rstrip("/"),
             api_key=req.provider_api_key,
             model=req.provider_model,
+            fallback_base_url=(req.fallback_base_url or "").rstrip("/"),
+            fallback_api_key=req.fallback_api_key or "",
+            fallback_model=req.fallback_model or "",
         )
     job_id = uuid.uuid4().hex[:12]
     with JOBS_LOCK:
