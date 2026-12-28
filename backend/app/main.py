@@ -1,37 +1,53 @@
-from fastapi import FastAPI, HTTPException
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Lock
+import uuid
+
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from pathlib import Path
-import uuid
 
 from .prompt_engine import create_plan
 from .video.renderer import render_video
 from .video.audio import synthesize_narration, mux_audio
 
-app = FastAPI(title="AI Video Studio Engine", version="0.4.0")
+app = FastAPI(title="AI Video Studio Engine", version="0.5.0")
 OUTPUT_DIR = Path(__file__).resolve().parents[2] / "outputs"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+JOBS: dict[str, dict] = {}
+JOBS_LOCK = Lock()
 
 
 class GenerateRequest(BaseModel):
     prompt: str = Field(min_length=5, max_length=12000)
-    qa_passes: int = Field(default=2, ge=0, le=4)
+    qa_passes: int = Field(default=1, ge=0, le=4)
 
 
-@app.get("/health")
-def health():
-    return {"status": "ok", "service": "avs-render-engine", "version": "0.4.0"}
+def _update_job(job_id: str, **values):
+    with JOBS_LOCK:
+        if job_id in JOBS:
+            JOBS[job_id].update(values)
 
 
-@app.post("/v1/generate")
-def generate(req: GenerateRequest):
-    job_id = uuid.uuid4().hex[:12]
+def _process_job(job_id: str, prompt: str, qa_passes: int):
     silent_output = OUTPUT_DIR / f"{job_id}_silent.mp4"
     audio_path = OUTPUT_DIR / f"{job_id}.mp3"
     final_output = OUTPUT_DIR / f"{job_id}.mp4"
     try:
-        plan = create_plan(req.prompt, req.qa_passes)
-        render_video(plan, str(silent_output))
+        _update_job(job_id, status="planning", progress=5, message="در حال طراحی سناریو")
+        plan = create_plan(prompt, qa_passes)
+        _update_job(job_id, status="rendering", progress=20, message="سناریو آماده شد؛ رندر صحنه‌ها آغاز شد")
+        render_video(
+            plan,
+            str(silent_output),
+            progress_callback=lambda fraction: _update_job(
+                job_id,
+                status="rendering",
+                progress=20 + int(max(0.0, min(1.0, fraction)) * 65),
+                message="در حال رندر صحنه‌های ویدیو",
+            ),
+        )
+        _update_job(job_id, status="narration", progress=88, message="در حال ساخت گویندگی")
         audio_error = None
         try:
             audio = synthesize_narration(plan.narration_full, plan.language, str(audio_path))
@@ -53,20 +69,52 @@ def generate(req: GenerateRequest):
         else:
             silent_output.replace(final_output)
             audio_included = False
-        return {
-            "job_id": job_id,
-            "status": "completed",
-            "video_url": f"/v1/videos/{job_id}",
-            "audio_included": audio_included,
-            "audio_error": audio_error,
-            "duration_seconds": sum(scene.duration for scene in plan.scenes),
-            "plan": plan.to_dict(),
-        }
+
+        _update_job(
+            job_id,
+            status="completed",
+            progress=100,
+            message="ویدیو آماده دریافت است",
+            video_url=f"/v1/videos/{job_id}",
+            audio_included=audio_included,
+            audio_error=audio_error,
+            duration_seconds=sum(scene.duration for scene in plan.scenes),
+            title=plan.title,
+            scene_count=len(plan.scenes),
+        )
     except Exception as exc:
         silent_output.unlink(missing_ok=True)
         audio_path.unlink(missing_ok=True)
         final_output.unlink(missing_ok=True)
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        _update_job(job_id, status="failed", progress=100, message="ساخت ویدیو ناموفق بود", error=str(exc)[:1200])
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "avs-render-engine", "version": "0.5.0"}
+
+
+@app.post("/v1/generate", status_code=202)
+def generate(req: GenerateRequest, background_tasks: BackgroundTasks):
+    job_id = uuid.uuid4().hex[:12]
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "job_id": job_id,
+            "status": "queued",
+            "progress": 0,
+            "message": "در صف ساخت ویدیو",
+        }
+    background_tasks.add_task(_process_job, job_id, req.prompt, req.qa_passes)
+    return {"job_id": job_id, "status": "queued", "status_url": f"/v1/jobs/{job_id}"}
+
+
+@app.get("/v1/jobs/{job_id}")
+def get_job(job_id: str):
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        return dict(job)
 
 
 @app.get("/v1/videos/{job_id}")
