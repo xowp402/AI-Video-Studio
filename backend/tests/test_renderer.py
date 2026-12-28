@@ -103,7 +103,7 @@ def test_generate_requires_https_for_app_provider_credentials():
         provider_model="test-model",
     )
     with pytest.raises(HTTPException) as error:
-        main.generate(request, BackgroundTasks())
+        main.generate(request, BackgroundTasks(), engine_token=None)
     assert error.value.status_code == 422
 
 
