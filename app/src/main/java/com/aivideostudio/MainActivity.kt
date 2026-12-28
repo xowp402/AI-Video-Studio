@@ -1,6 +1,8 @@
 package com.aivideostudio
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -743,6 +745,92 @@ private fun FeaturePlaceholder(title: String, modifier: Modifier = Modifier) {
     }
 }
 
+private fun appendVideoKeyframes(
+    context: Context,
+    uri: Uri,
+    fileName: String,
+    parts: JSONArray
+): String {
+    val descriptorLength = runCatching {
+        context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+    }.getOrDefault(-1L)
+    if (descriptorLength > 40L * 1024 * 1024) {
+        throw IllegalStateException("حجم ویدیو بیش از ۴۰ مگابایت است.")
+    }
+
+    val retriever = MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(context, uri)
+        val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            ?.toLongOrNull() ?: 0L
+        if (durationMs <= 0L) {
+            throw IllegalStateException("مدت ویدیو قابل تشخیص نیست یا فایل معتبر نیست.")
+        }
+        val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+            ?.toIntOrNull() ?: 0
+        val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            ?.toIntOrNull() ?: 0
+        val fractions = listOf(0.05, 0.25, 0.50, 0.75, 0.95)
+        var addedFrames = 0
+
+        fractions.forEachIndexed { index, fraction ->
+            val timestampUs = (durationMs * 1000.0 * fraction).toLong()
+                .coerceIn(0L, (durationMs * 1000L).coerceAtLeast(1L))
+            val frame = retriever.getFrameAtTime(
+                timestampUs,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            )
+            if (frame != null) {
+                val maxDimension = 768
+                val scale = minOf(
+                    1.0,
+                    maxDimension.toDouble() / frame.width.coerceAtLeast(1),
+                    maxDimension.toDouble() / frame.height.coerceAtLeast(1)
+                )
+                val scaled = if (scale < 1.0) {
+                    Bitmap.createScaledBitmap(
+                        frame,
+                        (frame.width * scale).toInt().coerceAtLeast(1),
+                        (frame.height * scale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                } else frame
+                try {
+                    val output = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 72, output)
+                    val bytes = output.toByteArray()
+                    if (bytes.isNotEmpty() && bytes.size <= 1_500_000) {
+                        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                        val seconds = timestampUs / 1_000_000.0
+                        parts.put(JSONObject().put("type", "text").put(
+                            "text",
+                            "فریم ${index + 1} از ویدیوی $fileName، زمان تقریبی ${"%.1f".format(java.util.Locale.US, seconds)} ثانیه"
+                        ))
+                        parts.put(JSONObject().put("type", "image_url").put(
+                            "image_url",
+                            JSONObject().put("url", "data:image/jpeg;base64,$encoded")
+                        ))
+                        addedFrames++
+                    }
+                } finally {
+                    if (scaled !== frame) scaled.recycle()
+                    frame.recycle()
+                }
+            }
+        }
+        if (addedFrames == 0) {
+            throw IllegalStateException("هیچ فریم قابل‌خواندنی از ویدیو استخراج نشد.")
+        }
+        val durationSeconds = durationMs / 1000.0
+        return "ویدیوی پیوست‌شده: $fileName\nمدت: ${"%.1f".format(java.util.Locale.US, durationSeconds)} ثانیه\nابعاد: ${width}×${height}\nتعداد فریم‌های نمونه‌برداری‌شده برای بررسی تصویری: $addedFrames از ۵"
+    } catch (error: Exception) {
+        if (error is IllegalStateException) throw error
+        throw IllegalStateException("خواندن فریم‌های ویدیو ناموفق بود: ${error.message ?: "خطای نامشخص"}")
+    } finally {
+        retriever.release()
+    }
+}
+
 private fun readLimitedBytes(input: InputStream, maxBytes: Int): ByteArray {
     val output = ByteArrayOutputStream()
     val buffer = ByteArray(8192)
@@ -831,6 +919,12 @@ private object ProviderApi {
                         parts.put(JSONObject().put("type", "image_url").put("image_url",
                             JSONObject().put("url", "data:$mime;base64,$encoded")))
                     }
+                    mime.startsWith("video/") || name.endsWith(".mp4", true) ||
+                        name.endsWith(".mov", true) || name.endsWith(".m4v", true) ||
+                        name.endsWith(".3gp", true) || name.endsWith(".webm", true) -> {
+                        val videoInfo = appendVideoKeyframes(context, uri, name, parts)
+                        parts.put(JSONObject().put("type", "text").put("text", videoInfo))
+                    }
                     mime == "application/pdf" || name.endsWith(".pdf", true) -> {
                         val extracted = PdfAttachmentReader.extract(context, uri)
                         parts.put(JSONObject().put("type", "text")
@@ -851,7 +945,7 @@ private object ProviderApi {
                             .put("text", "محتوای فایل $name:\n$text"))
                     }
                     else -> throw IllegalStateException(
-                        "این نوع فایل هنوز قابل پردازش نیست: $name. فعلاً تصویر، PDF و فایل متنی پشتیبانی می‌شوند."
+                        "این نوع فایل هنوز قابل پردازش نیست: $name. فعلاً تصویر، ویدیوی نمونه‌برداری‌شده، PDF و فایل متنی پشتیبانی می‌شوند."
                     )
                 }
                 payload.put(JSONObject().put("role", "user").put("content", parts))
