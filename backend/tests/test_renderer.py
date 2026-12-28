@@ -135,7 +135,7 @@ def test_engine_token_protects_generation_and_job_endpoints(monkeypatch):
     monkeypatch.setenv("AVS_ENGINE_API_TOKEN", "a-long-test-token")
     request = main.GenerateRequest(prompt="یک ویدیوی آزمایشی بساز", qa_passes=0)
     with pytest.raises(HTTPException) as missing:
-        main.generate(request, BackgroundTasks())
+        main.generate(request, BackgroundTasks(), engine_token=None)
     assert missing.value.status_code == 401
 
     response = main.generate(
