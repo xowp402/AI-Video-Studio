@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,9 +32,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+
+private data class VideoHistoryItem(
+    val uri: String,
+    val title: String,
+    val sceneCount: Int,
+    val audioIncluded: Boolean,
+    val createdAt: Long
+)
 
 @Composable
 fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
@@ -44,6 +54,9 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var savedUri by remember { mutableStateOf<Uri?>(null) }
+    val history = remember {
+        mutableStateListOf<VideoHistoryItem>().apply { addAll(loadVideoHistory(prefs)) }
+    }
     val scope = rememberCoroutineScope()
 
     Column(
@@ -117,6 +130,15 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
                         status = "ویدیو آماده شد؛ در حال دریافت فایل MP4…"
                         val saved = withContext(Dispatchers.IO) { downloadAndSave(context, base, result) }
                         savedUri = saved.uri
+                        history.add(0, VideoHistoryItem(
+                            uri = saved.uri.toString(),
+                            title = saved.title,
+                            sceneCount = saved.sceneCount,
+                            audioIncluded = saved.audioIncluded,
+                            createdAt = System.currentTimeMillis()
+                        ))
+                        while (history.size > 10) history.removeAt(history.lastIndex)
+                        saveVideoHistory(prefs, history)
                         progress = 1f
                         val voice = if (saved.audioIncluded) "همراه گویندگی" else "بدون گویندگی"
                         status = "ویدیوی «${saved.title}» با ${saved.sceneCount} صحنه، $voice ساخته و ذخیره شد."
@@ -145,6 +167,20 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("پخش ویدیوی ساخته‌شده") }
+        }
+        if (history.isNotEmpty()) {
+            Text("ویدیوهای اخیر", style = MaterialTheme.typography.titleMedium)
+            history.forEach { item ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(item.title, style = MaterialTheme.typography.bodyMedium)
+                    Text("${item.sceneCount} صحنه • " + if (item.audioIncluded) "دارای گویندگی" else "بدون گویندگی",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(
+                        onClick = { playVideo(context, Uri.parse(item.uri)) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("پخش این ویدیو") }
+                }
+            }
         }
         Text("توجه: موتور فعلاً روی رایانه یا سرور جداگانه اجرا می‌شود و تولید کاملاً آفلاین روی گوشی هنوز فعال نیست. تنظیم API موتور نیز باید روی سرور انجام شود.", style = MaterialTheme.typography.bodySmall)
     }
@@ -253,4 +289,47 @@ private fun downloadAndSave(context: Context, baseUrl: String, result: JSONObjec
     } finally {
         download.disconnect()
     }
+}
+
+
+private fun playVideo(context: Context, uri: Uri) {
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "video/mp4")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(intent)
+}
+
+private fun loadVideoHistory(prefs: android.content.SharedPreferences): List<VideoHistoryItem> {
+    return runCatching {
+        val array = JSONArray(prefs.getString("history", "[]") ?: "[]")
+        buildList {
+            for (i in 0 until array.length()) {
+                val item = array.getJSONObject(i)
+                add(VideoHistoryItem(
+                    uri = item.getString("uri"),
+                    title = item.optString("title", "ویدیوی ذخیره‌شده"),
+                    sceneCount = item.optInt("sceneCount", 0),
+                    audioIncluded = item.optBoolean("audioIncluded", false),
+                    createdAt = item.optLong("createdAt", 0L)
+                ))
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun saveVideoHistory(
+    prefs: android.content.SharedPreferences,
+    history: List<VideoHistoryItem>
+) {
+    val array = JSONArray()
+    history.forEach { item ->
+        array.put(JSONObject()
+            .put("uri", item.uri)
+            .put("title", item.title)
+            .put("sceneCount", item.sceneCount)
+            .put("audioIncluded", item.audioIncluded)
+            .put("createdAt", item.createdAt))
+    }
+    prefs.edit().putString("history", array.toString()).apply()
 }
