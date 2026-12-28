@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "ai-video-studio-engine"
 version = "0.3.0"
 requires-python = ">=3.10"
-dependencies = ["fastapi==0.115.6", "uvicorn[standard]==0.34.0", "Pillow==11.1.0", "pydantic==2.10.4"]
+dependencies = ["fastapi==0.115.6", "uvicorn[standard]==0.34.0", "Pillow==11.1.0", "pydantic==2.10.4", "edge-tts>=7.0,<8"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
