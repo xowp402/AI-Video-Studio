@@ -74,3 +74,34 @@ def test_video_download_rejects_invalid_job_id():
     with pytest.raises(HTTPException) as error:
         download_video("../secret")
     assert error.value.status_code == 404
+
+
+
+def test_generate_rejects_partial_provider_settings():
+    import pytest
+    from fastapi import BackgroundTasks, HTTPException
+    from app import main
+
+    request = main.GenerateRequest(
+        prompt="یک ویدیوی آموزشی بساز",
+        provider_api_key="temporary-test-key",
+    )
+    with pytest.raises(HTTPException) as error:
+        main.generate(request, BackgroundTasks())
+    assert error.value.status_code == 422
+
+
+def test_generate_requires_https_for_app_provider_credentials():
+    import pytest
+    from fastapi import BackgroundTasks, HTTPException
+    from app import main
+
+    request = main.GenerateRequest(
+        prompt="یک ویدیوی آموزشی بساز",
+        provider_base_url="http://provider.example/v1",
+        provider_api_key="temporary-test-key",
+        provider_model="test-model",
+    )
+    with pytest.raises(HTTPException) as error:
+        main.generate(request, BackgroundTasks())
+    assert error.value.status_code == 422
