@@ -23,26 +23,27 @@ Keep subtitles free of diacritics. Narration may contain correct pronunciation m
 Do not make claims unsupported by the user's prompt. Choose 4-8 scenes for a short 20-40 second video.
 '''
 
-def _chat(messages: list[dict], temperature: float = 0.25) -> str:
-    if not PROVIDER.api_key:
+def _chat(messages: list[dict], temperature: float = 0.25, provider=None) -> str:
+    provider = provider or PROVIDER
+    if not provider.api_key:
         raise RuntimeError("API key is empty. Set AVS_API_KEY in environment or config.py.")
-    payload = json.dumps({"model": PROVIDER.model, "messages": messages,
+    payload = json.dumps({"model": provider.model, "messages": messages,
                           "temperature": temperature, "response_format": {"type": "json_object"}}).encode()
     req = urllib.request.Request(
-        PROVIDER.base_url + "/chat/completions", data=payload,
-        headers={"Authorization": f"Bearer {PROVIDER.api_key}", "Content-Type": "application/json"},
+        provider.base_url + "/chat/completions", data=payload,
+        headers={"Authorization": f"Bearer {provider.api_key}", "Content-Type": "application/json"},
         method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=PROVIDER.timeout_seconds) as response:
+        with urllib.request.urlopen(req, timeout=provider.timeout_seconds) as response:
             result = json.loads(response.read().decode("utf-8"))
         return result["choices"][0]["message"]["content"]
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:1200]
         raise RuntimeError(f"Provider returned HTTP {exc.code}: {detail}") from exc
 
-def create_plan(prompt: str, passes: int = 2) -> VideoPlan:
+def create_plan(prompt: str, passes: int = 2, provider=None) -> VideoPlan:
     """Plan, then run whole-plan QA passes; source files are never rewritten."""
-    raw = _chat([{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}])
+    raw = _chat([{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}], provider=provider)
     data = json.loads(raw)
     for _ in range(max(0, passes)):
         qa = _chat([
