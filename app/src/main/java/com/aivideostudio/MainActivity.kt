@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.Button
 import androidx.compose.material3.Divider
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,7 +45,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -55,12 +57,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlinx.coroutines.launch
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import android.util.Base64
 
 private const val CHAT_PAGE = "گفت‌وگوی جدید"
+private const val SETTINGS_PAGE = "تنظیمات"
+private const val AI_PAGE = "مرکز هوش مصنوعی"
 
 data class ChatMessage(
     val id: Long,
@@ -68,6 +84,12 @@ data class ChatMessage(
     val fromUser: Boolean,
     val attachmentName: String? = null,
     val attachmentUri: String? = null
+)
+
+data class ProviderConfig(
+    val baseUrl: String = "https://api.openai.com/v1",
+    val apiKey: String = "",
+    val model: String = "gpt-4o-mini"
 )
 
 class MainActivity : ComponentActivity() {
@@ -100,7 +122,9 @@ private fun StudioApp(context: Context) {
     }
     var draft by rememberSaveable { mutableStateOf("") }
     var selectedPage by rememberSaveable { mutableStateOf(CHAT_PAGE) }
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    var sending by remember { mutableStateOf(false) }
+    var chatError by remember { mutableStateOf<String?>(null) }
+    val drawerState = androidx.compose.material3.rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
     val filePicker = rememberLauncherForActivityResult(
@@ -114,15 +138,13 @@ private fun StudioApp(context: Context) {
                 )
             }
             val name = queryDisplayName(context, uri) ?: "فایل انتخاب‌شده"
-            messages.add(
-                ChatMessage(
-                    id = System.currentTimeMillis(),
-                    text = "فایل مرجع انتخاب شد.",
-                    fromUser = true,
-                    attachmentName = name,
-                    attachmentUri = uri.toString()
-                )
-            )
+            messages.add(ChatMessage(
+                id = System.currentTimeMillis(),
+                text = "فایل به گفت‌وگو پیوست شد. (ارسال محتوای فایل به مدل هنوز فعال نیست.)",
+                fromUser = true,
+                attachmentName = name,
+                attachmentUri = uri.toString()
+            ))
             saveMessages(context, messages)
         }
     }
@@ -135,16 +157,8 @@ private fun StudioApp(context: Context) {
                 modifier = Modifier.fillMaxWidth(0.84f)
             ) {
                 Column(Modifier.padding(18.dp)) {
-                    Text(
-                        "AI VIDEO STUDIO",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "فضای تولید محتوای هوشمند",
-                        color = Color(0xFFAAAAB8),
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    Text("AI VIDEO STUDIO", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("فضای تولید محتوای هوشمند", color = Color(0xFFAAAAB8), style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.size(18.dp))
                     NavigationDrawerItem(
                         label = { Text(CHAT_PAGE) },
@@ -153,20 +167,14 @@ private fun StudioApp(context: Context) {
                             messages.clear()
                             saveMessages(context, messages)
                             selectedPage = CHAT_PAGE
+                            chatError = null
                             scope.launch { drawerState.close() }
                         },
                         icon = { Icon(Icons.Default.Add, contentDescription = null) }
                     )
                     Divider(Modifier.padding(vertical = 12.dp), color = Color(0xFF343642))
-                    listOf(
-                        "مرکز هوش مصنوعی",
-                        "کتابخانه مهارت‌ها و پروتکل‌ها",
-                        "سناریو و صحنه‌ها",
-                        "استودیوی صدا",
-                        "تدوین و خروجی",
-                        "پروژه‌های من",
-                        "فایل‌ها و رسانه‌ها",
-                        "تنظیمات"
+                    listOf(AI_PAGE, "کتابخانه مهارت‌ها و پروتکل‌ها", "سناریو و صحنه‌ها",
+                        "استودیوی صدا", "تدوین و خروجی", "پروژه‌های من", "فایل‌ها و رسانه‌ها", SETTINGS_PAGE
                     ).forEach { item ->
                         NavigationDrawerItem(
                             label = { Text(item) },
@@ -184,9 +192,7 @@ private fun StudioApp(context: Context) {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = {
-                        Text(if (selectedPage == CHAT_PAGE) "AI Video Studio" else selectedPage)
-                    },
+                    title = { Text(if (selectedPage == CHAT_PAGE) "AI Video Studio" else selectedPage) },
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
                             Icon(Icons.Default.Menu, contentDescription = "باز کردن منو")
@@ -197,92 +203,83 @@ private fun StudioApp(context: Context) {
             containerColor = Color(0xFF101116),
             bottomBar = {
                 if (selectedPage == CHAT_PAGE) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color(0xFF191B23))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
-                            Icon(Icons.Default.AttachFile, contentDescription = "افزودن فایل")
+                    Column(Modifier.fillMaxWidth().background(Color(0xFF191B23))) {
+                        chatError?.let {
+                            Text(it, color = Color(0xFFFF9B9B), modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
                         }
-                        OutlinedTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
-                            modifier = Modifier.weight(1f),
-                            placeholder = { Text("ایده ویدیوت را بنویس...") },
-                            maxLines = 4,
-                            shape = RoundedCornerShape(24.dp)
-                        )
-                        IconButton(
-                            onClick = {
-                                val clean = draft.trim()
-                                if (clean.isNotEmpty()) {
-                                    messages.add(
-                                        ChatMessage(
-                                            id = System.currentTimeMillis(),
-                                            text = clean,
-                                            fromUser = true
-                                        )
-                                    )
-                                    saveMessages(context, messages)
-                                    draft = ""
-                                }
-                            },
-                            enabled = draft.isNotBlank()
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Default.Send,
-                                contentDescription = "ارسال",
-                                tint = MaterialTheme.colorScheme.primary
+                            IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                                Icon(Icons.Default.AttachFile, contentDescription = "افزودن فایل")
+                            }
+                            OutlinedTextField(
+                                value = draft,
+                                onValueChange = { draft = it },
+                                modifier = Modifier.weight(1f),
+                                placeholder = { Text("ایده ویدیوت را بنویس...") },
+                                maxLines = 4,
+                                shape = RoundedCornerShape(24.dp),
+                                enabled = !sending
                             )
+                            IconButton(
+                                onClick = {
+                                    val clean = draft.trim()
+                                    if (clean.isNotEmpty() && !sending) {
+                                        draft = ""
+                                        chatError = null
+                                        messages.add(ChatMessage(System.currentTimeMillis(), clean, true))
+                                        saveMessages(context, messages)
+                                        sending = true
+                                        scope.launch {
+                                            try {
+                                                val answer = withContext(Dispatchers.IO) {
+                                                    ProviderApi.chat(ProviderStore.load(context), messages.toList())
+                                                }
+                                                messages.add(ChatMessage(System.currentTimeMillis(), answer, false))
+                                                saveMessages(context, messages)
+                                            } catch (e: Exception) {
+                                                chatError = e.message ?: "ارتباط با سرویس‌دهنده ناموفق بود."
+                                            } finally {
+                                                sending = false
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = draft.isNotBlank() && !sending
+                            ) {
+                                Icon(Icons.Default.Send, contentDescription = "ارسال", tint = MaterialTheme.colorScheme.primary)
+                            }
                         }
                     }
                 }
             }
         ) { padding ->
-            if (selectedPage == CHAT_PAGE) {
-                ChatContent(messages, Modifier.padding(padding))
-            } else {
-                FeaturePlaceholder(selectedPage, Modifier.padding(padding))
+            when (selectedPage) {
+                CHAT_PAGE -> ChatContent(messages, sending, Modifier.padding(padding))
+                SETTINGS_PAGE, AI_PAGE -> ProviderSettingsScreen(context, Modifier.padding(padding))
+                else -> FeaturePlaceholder(selectedPage, Modifier.padding(padding))
             }
         }
     }
 }
 
 @Composable
-private fun ChatContent(messages: List<ChatMessage>, modifier: Modifier = Modifier) {
+private fun ChatContent(messages: List<ChatMessage>, sending: Boolean, modifier: Modifier = Modifier) {
     if (messages.isEmpty()) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    Modifier
-                        .size(58.dp)
-                        .background(Color(0xFF29243F), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(58.dp).background(Color(0xFF29243F), CircleShape), contentAlignment = Alignment.Center) {
                     Text("AI", color = Color(0xFFC9BEFF), fontWeight = FontWeight.Bold)
                 }
-                Text(
-                    "چه ویدیویی بسازیم؟",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    "ایده‌ات را بنویس یا یک فایل مرجع اضافه کن.",
-                    color = Color(0xFFAAAAB8)
-                )
+                Text("چه ویدیویی بسازیم؟", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                Text("ایده‌ات را بنویس یا یک فایل مرجع اضافه کن.", color = Color(0xFFAAAAB8))
             }
         }
     } else {
         LazyColumn(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(messages, key = { it.id }) { message ->
@@ -297,69 +294,241 @@ private fun ChatContent(messages: List<ChatMessage>, modifier: Modifier = Modifi
                     ) {
                         Column(Modifier.padding(14.dp)) {
                             Text(message.text, color = Color(0xFFF3F3F7))
-                            message.attachmentName?.let { name ->
+                            message.attachmentName?.let {
                                 Spacer(Modifier.size(6.dp))
-                                Text(
-                                    "پیوست: $name",
-                                    color = Color(0xFFC9BEFF),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                                Text("پیوست: $it", color = Color(0xFFC9BEFF), style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
                 }
+            }
+            if (sending) item {
+                Text("در حال دریافت پاسخ از هوش مصنوعی…", color = Color(0xFFAAAAB8), modifier = Modifier.padding(8.dp))
             }
         }
     }
 }
 
 @Composable
+private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifier) {
+    var baseUrl by remember { mutableStateOf(ProviderStore.load(context).baseUrl) }
+    var apiKey by remember { mutableStateOf(ProviderStore.load(context).apiKey) }
+    var model by remember { mutableStateOf(ProviderStore.load(context).model) }
+    var showKey by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("کلید API فقط روی همین دستگاه ذخیره می‌شود.") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Column(
+        modifier.fillMaxSize().padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("اتصال سرویس‌دهنده هوش مصنوعی", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("از سرویس‌های سازگار با قالب OpenAI استفاده کن. آدرس پایه را بدون /chat/completions وارد کن.", color = Color(0xFFAAAAB8))
+        Text("سرویس‌دهنده‌های آماده", fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { baseUrl = "https://api.openai.com/v1"; model = "gpt-4o-mini" }, enabled = !busy) { Text("OpenAI") }
+            Button(onClick = { baseUrl = "https://api.deepseek.com"; model = "deepseek-chat" }, enabled = !busy) { Text("DeepSeek") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { baseUrl = "https://openrouter.ai/api/v1"; model = "openai/gpt-4o-mini" }, enabled = !busy) { Text("OpenRouter") }
+            Button(onClick = { baseUrl = "https://api.groq.com/openai/v1"; model = "llama-3.3-70b-versatile" }, enabled = !busy) { Text("Groq") }
+        }
+        OutlinedTextField(
+            value = baseUrl, onValueChange = { baseUrl = it }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Host URL / Base URL") }, singleLine = true, enabled = !busy
+        )
+        OutlinedTextField(
+            value = apiKey, onValueChange = { apiKey = it }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("API Key") }, singleLine = true, enabled = !busy,
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = { Text(if (showKey) "پنهان" else "نمایش", modifier = Modifier.padding(8.dp)) }
+        )
+        androidx.compose.foundation.clickable
+        OutlinedTextField(
+            value = model, onValueChange = { model = it }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("نام مدل") }, singleLine = true, enabled = !busy
+        )
+        TextButtonLike(text = if (showKey) "پنهان‌کردن کلید" else "نمایش کلید", enabled = !busy) { showKey = !showKey }
+        Button(
+            onClick = {
+                val config = ProviderConfig(baseUrl.trim().trimEnd('/'), apiKey.trim(), model.trim())
+                if (config.baseUrl.isBlank() || config.apiKey.isBlank() || config.model.isBlank()) {
+                    status = "هر سه فیلد آدرس، کلید و مدل باید تکمیل شوند."
+                } else {
+                    ProviderStore.save(context, config)
+                    status = "تنظیمات روی دستگاه ذخیره شد."
+                }
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("ذخیره تنظیمات") }
+        Button(
+            onClick = {
+                val config = ProviderConfig(baseUrl.trim().trimEnd('/'), apiKey.trim(), model.trim())
+                if (config.baseUrl.isBlank() || config.apiKey.isBlank() || config.model.isBlank()) {
+                    status = "ابتدا آدرس، کلید و مدل را وارد کن."
+                } else {
+                    ProviderStore.save(context, config)
+                    busy = true
+                    status = "در حال آزمایش اتصال…"
+                    scope.launch {
+                        status = try {
+                            withContext(Dispatchers.IO) { ProviderApi.test(config) }
+                            "اتصال موفق بود؛ سرویس‌دهنده پاسخ داد."
+                        } catch (e: Exception) {
+                            "اتصال ناموفق: " + (e.message ?: "خطای نامشخص")
+                        }
+                        busy = false
+                    }
+                }
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text(if (busy) "در حال بررسی…" else "آزمایش اتصال") }
+        Text(status, color = if (status.startsWith("اتصال ناموفق")) Color(0xFFFF9B9B) else Color(0xFF9ED9B8))
+        Text("نکته: فعلاً چت متنی به مدل متصل است. ارسال محتوای فایل و تولید MP4 هنوز به موتور ویدیو متصل نشده‌اند.", color = Color(0xFFAAAAB8), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun TextButtonLike(text: String, enabled: Boolean, onClick: () -> Unit) {
+    androidx.compose.material3.TextButton(onClick = onClick, enabled = enabled) { Text(text) }
+}
+
+@Composable
 private fun FeaturePlaceholder(title: String, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(
-                "این بخش در نقشه راه توسعه قرار دارد و هنوز به سرویس عملیاتی متصل نشده است.",
-                color = Color(0xFFAAAAB8)
-            )
+            Text("این قابلیت هنوز پیاده‌سازی نشده است و تا آماده‌شدن، به‌عنوان قابلیت فعال نمایش داده نمی‌شود.", color = Color(0xFFAAAAB8))
         }
     }
 }
 
+private object ProviderApi {
+    fun test(config: ProviderConfig) {
+        request(config, JSONArray().put(JSONObject().put("role", "user").put("content", "Reply with OK.")), 8)
+    }
+
+    fun chat(config: ProviderConfig, history: List<ChatMessage>): String {
+        if (config.apiKey.isBlank()) throw IllegalStateException("ابتدا در تنظیمات کلید API را وارد کن.")
+        val payload = JSONArray()
+        payload.put(JSONObject().put("role", "system").put("content",
+            "You are AI Video Studio, a helpful assistant that helps plan and create videos. Reply in the user's language."))
+        history.takeLast(24).forEach { message ->
+            if (message.attachmentName == null) {
+                payload.put(JSONObject().put("role", if (message.fromUser) "user" else "assistant").put("content", message.text))
+            }
+        }
+        return request(config, payload, 1200)
+    }
+
+    private fun request(config: ProviderConfig, messages: JSONArray, maxTokens: Int): String {
+        if (config.apiKey.isBlank()) throw IllegalStateException("کلید API وارد نشده است.")
+        if (config.baseUrl.isBlank() || config.model.isBlank()) throw IllegalStateException("آدرس یا نام مدل وارد نشده است.")
+        val urlText = config.baseUrl.trimEnd('/') + "/chat/completions"
+        val connection = URL(urlText).openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.connectTimeout = 20000
+        connection.readTimeout = 90000
+        connection.doOutput = true
+        connection.setRequestProperty("Authorization", "Bearer " + config.apiKey)
+        connection.setRequestProperty("Content-Type", "application/json")
+        val body = JSONObject()
+            .put("model", config.model)
+            .put("messages", messages)
+            .put("max_tokens", maxTokens)
+        connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        connection.disconnect()
+        if (code !in 200..299) {
+            val detail = runCatching { JSONObject(response).optJSONObject("error")?.optString("message") }.getOrNull()
+            throw IllegalStateException("HTTP $code: " + (detail?.takeIf { !it.isNullOrBlank() } ?: response.take(500)))
+        }
+        val content = JSONObject(response).optJSONArray("choices")
+            ?.optJSONObject(0)?.optJSONObject("message")?.optString("content")
+        return content?.takeIf { it.isNotBlank() } ?: "پاسخ سرویس‌دهنده خالی بود."
+    }
+}
+
+private object ProviderStore {
+    private const val PREFS = "avs_provider"
+    private const val KEY_ALIAS = "avs_provider_key_v1"
+
+    fun load(context: Context): ProviderConfig {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val encrypted = prefs.getString("api_key", null)
+        return ProviderConfig(
+            baseUrl = prefs.getString("base_url", "https://api.openai.com/v1") ?: "https://api.openai.com/v1",
+            apiKey = encrypted?.let { decrypt(it) }.orEmpty(),
+            model = prefs.getString("model", "gpt-4o-mini") ?: "gpt-4o-mini"
+        )
+    }
+
+    fun save(context: Context, config: ProviderConfig) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("base_url", config.baseUrl)
+            .putString("api_key", if (config.apiKey.isBlank()) "" else encrypt(config.apiKey))
+            .putString("model", config.model)
+            .apply()
+    }
+
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = store.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true)
+            .build())
+        return generator.generateKey()
+    }
+
+    private fun encrypt(value: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
+            Base64.encodeToString(encrypted, Base64.NO_WRAP)
+    }
+
+    private fun decrypt(value: String): String {
+        return runCatching {
+            val parts = value.split(":", limit = 2)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
+            String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
+        }.getOrDefault("")
+    }
+}
+
 private fun queryDisplayName(context: Context, uri: Uri): String? {
-    return context.contentResolver.query(
-        uri,
-        arrayOf(OpenableColumns.DISPLAY_NAME),
-        null,
-        null,
-        null
-    )?.use { cursor ->
-        if (cursor.moveToFirst()) {
-            cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
-        } else null
+    return context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
     }
 }
 
 private fun loadMessages(context: Context): List<ChatMessage> {
     return runCatching {
-        val raw = context.getSharedPreferences("studio_local", Context.MODE_PRIVATE)
-            .getString("messages", "[]") ?: "[]"
+        val raw = context.getSharedPreferences("studio_local", Context.MODE_PRIVATE).getString("messages", "[]") ?: "[]"
         val array = JSONArray(raw)
         buildList {
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
-                add(
-                    ChatMessage(
-                        id = item.getLong("id"),
-                        text = item.getString("text"),
-                        fromUser = item.getBoolean("user"),
-                        attachmentName = item.optString("attachmentName").takeIf { it.isNotBlank() },
-                        attachmentUri = item.optString("attachmentUri").takeIf { it.isNotBlank() }
-                    )
-                )
+                add(ChatMessage(
+                    id = item.getLong("id"),
+                    text = item.getString("text"),
+                    fromUser = item.getBoolean("user"),
+                    attachmentName = item.optString("attachmentName").takeIf { it.isNotBlank() },
+                    attachmentUri = item.optString("attachmentUri").takeIf { it.isNotBlank() }
+                ))
             }
         }
     }.getOrDefault(emptyList())
@@ -368,17 +537,13 @@ private fun loadMessages(context: Context): List<ChatMessage> {
 private fun saveMessages(context: Context, messages: List<ChatMessage>) {
     val array = JSONArray()
     messages.forEach { message ->
-        array.put(
-            JSONObject()
-                .put("id", message.id)
-                .put("text", message.text)
-                .put("user", message.fromUser)
-                .put("attachmentName", message.attachmentName)
-                .put("attachmentUri", message.attachmentUri)
-        )
+        array.put(JSONObject()
+            .put("id", message.id)
+            .put("text", message.text)
+            .put("user", message.fromUser)
+            .put("attachmentName", message.attachmentName)
+            .put("attachmentUri", message.attachmentUri))
     }
     context.getSharedPreferences("studio_local", Context.MODE_PRIVATE)
-        .edit()
-        .putString("messages", array.toString())
-        .apply()
+        .edit().putString("messages", array.toString()).apply()
 }
