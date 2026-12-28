@@ -36,17 +36,17 @@ navigation placeholders. It does not yet connect to AI providers or generate vid
 - No APK build has been verified in this environment.
 
 
-## Android video-generation milestone (0.3.0)
+## Android video-generation milestone (0.5.0)
 
 - A dedicated video-generation screen is available from the navigation drawer.
 - The screen can check the configured engine's `/health` endpoint.
-- It submits a prompt to `POST /v1/generate`, waits for the synchronous render, downloads the MP4 from `GET /v1/videos/{job_id}`, and saves it to the Android shared Movies/AI Video Studio collection.
-- The backend returns a stable job identifier, video URL, audio-included flag, duration, and storyboard metadata.
-- Backend tests cover MP4 delivery metadata and reject malformed download identifiers.
+- It submits a prompt to `POST /v1/generate`, polls `GET /v1/jobs/{job_id}` for background-job status and approximate scene progress, downloads the MP4 from `GET /v1/videos/{job_id}`, and saves it to the Android shared Movies/AI Video Studio collection.
+- The backend returns a job identifier, status, progress, and message while rendering; completed jobs expose the MP4 URL, narration status, title, and scene count.
+- Backend tests cover completed job metadata, MP4 delivery, unknown jobs, and malformed download identifiers.
 
 ## Remaining work / limitations
 
 - The engine currently runs on a separate computer or server; it is not embedded as an offline renderer in the APK.
 - The server-side engine needs its own provider environment variables. Android chat-provider settings do not automatically configure the rendering server.
-- Generation is synchronous and has no resumable queue or live percentage progress yet.
+- Background job status and approximate render progress are implemented, but jobs are held in memory and are lost if the server restarts.
 - Server authentication, encrypted transport deployment, multi-project history, real attachment ingestion, and production release signing remain future work.
