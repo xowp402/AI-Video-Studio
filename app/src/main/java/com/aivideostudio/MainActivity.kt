@@ -259,6 +259,7 @@ private fun StudioApp(context: Context) {
             when (selectedPage) {
                 CHAT_PAGE -> ChatContent(messages, sending, Modifier.padding(padding))
                 SETTINGS_PAGE, AI_PAGE -> ProviderSettingsScreen(context, Modifier.padding(padding))
+                "تولید ویدیو" -> VideoGenerationScreen(context, Modifier.padding(padding))
                 else -> FeaturePlaceholder(selectedPage, Modifier.padding(padding))
             }
         }
