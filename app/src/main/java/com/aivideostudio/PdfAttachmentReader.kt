@@ -31,7 +31,7 @@ object PdfAttachmentReader {
             output.toByteArray()
         } ?: throw IllegalStateException("خواندن فایل PDF ممکن نشد.")
 
-        try {
+        return try {
             PDDocument.load(ByteArrayInputStream(bytes)).use { document ->
                 if (document.isEncrypted) {
                     throw IllegalStateException("فایل PDF رمزگذاری شده است و فعلاً قابل خواندن نیست.")
