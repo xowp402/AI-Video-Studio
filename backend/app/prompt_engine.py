@@ -49,7 +49,7 @@ def create_plan(prompt: str, passes: int = 2, provider=None) -> VideoPlan:
         qa = _chat([
             {"role": "system", "content": SYSTEM_PROMPT + "\nYou are now a strict storyboard QA editor. Return the corrected complete JSON."},
             {"role": "user", "content": "Review the ENTIRE plan. Fix timing gaps, duplicated shots, mismatched narration/subtitles, missing objects, weak visual specificity, and scene continuity. Preserve intent.\n" + json.dumps(data, ensure_ascii=False)}
-        ])
+        ], provider=provider)
         data = json.loads(qa)
     plan = VideoPlan.from_dict(data)
     validate_plan(plan)
