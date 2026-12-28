@@ -4,8 +4,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.MediaStore
 import android.os.Environment
+import android.provider.MediaStore
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -37,8 +40,9 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
     val prefs = remember { context.getSharedPreferences("avs_video_engine", Context.MODE_PRIVATE) }
     var engineUrl by remember { mutableStateOf(prefs.getString("base_url", "http://10.0.2.2:8765") ?: "http://10.0.2.2:8765") }
     var prompt by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("آدرس موتور ویدیوساز را وارد کن. برای سرور روی همان شبکه، آدرس IP رایانه و پورت 8765 را بنویس.") }
+    var status by remember { mutableStateOf("آدرس موتور ویدیوساز را وارد کن. موتور باید روی رایانه یا سرور اجرا و از گوشی قابل دسترسی باشد.") }
     var busy by remember { mutableStateOf(false) }
+    var progress by remember { mutableFloatStateOf(0f) }
     var savedUri by remember { mutableStateOf<Uri?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -47,7 +51,7 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("ساخت ویدیو واقعی", style = MaterialTheme.typography.titleLarge)
-        Text("این بخش به موتور رندر Python و FFmpeg وصل می‌شود. موتور باید روی رایانه یا سرور اجرا و از گوشی قابل دسترسی باشد.")
+        Text("موتور Python و FFmpeg سناریو را می‌سازد، صحنه‌ها را رندر می‌کند و فایل MP4 را به گوشی می‌فرستد.")
         OutlinedTextField(
             value = engineUrl,
             onValueChange = { engineUrl = it },
@@ -61,14 +65,15 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
                 scope.launch {
                     busy = true
                     status = "در حال بررسی سلامت موتور…"
-                    status = try {
+                    try {
                         withContext(Dispatchers.IO) { checkEngine(engineUrl) }
                         prefs.edit().putString("base_url", engineUrl.trim().trimEnd('/')).apply()
-                        "موتور در دسترس است."
+                        status = "موتور در دسترس است."
                     } catch (e: Exception) {
-                        "اتصال برقرار نشد: " + (e.message ?: "خطای نامشخص")
+                        status = "اتصال برقرار نشد: " + (e.message ?: "خطای نامشخص")
+                    } finally {
+                        busy = false
                     }
-                    busy = false
                 }
             },
             enabled = !busy && engineUrl.isNotBlank(),
@@ -90,13 +95,31 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
                 val idea = prompt.trim()
                 scope.launch {
                     busy = true
+                    progress = 0f
                     savedUri = null
-                    status = "در حال طراحی سناریو، ساخت صحنه‌ها و رندر MP4؛ این کار ممکن است چند دقیقه طول بکشد…"
+                    status = "در حال ثبت درخواست ساخت ویدیو…"
                     try {
-                        val result = withContext(Dispatchers.IO) { generateAndSave(context, base, idea) }
-                        savedUri = result.uri
-                        val voice = if (result.audioIncluded) "همراه گویندگی" else "بدون گویندگی"
-                        status = "ویدیوی «${result.title}» با ${result.sceneCount} صحنه، $voice ساخته و ذخیره شد."
+                        val jobId = withContext(Dispatchers.IO) { submitGeneration(base, idea) }
+                        var finished: JSONObject? = null
+                        var attempts = 0
+                        while (finished == null && attempts < 900) {
+                            delay(2000)
+                            val job = withContext(Dispatchers.IO) { readJob(base, jobId) }
+                            progress = (job.optInt("progress", 0).coerceIn(0, 100) / 100f)
+                            status = "${job.optString("message", "در حال پردازش")} — ${(progress * 100).toInt()}٪"
+                            when (job.optString("status")) {
+                                "completed" -> finished = job
+                                "failed" -> throw IllegalStateException(job.optString("error", "ساخت ویدیو ناموفق بود"))
+                            }
+                            attempts++
+                        }
+                        val result = finished ?: throw IllegalStateException("زمان انتظار برای ساخت ویدیو بیش از حد شد. شناسه کار: $jobId")
+                        status = "ویدیو آماده شد؛ در حال دریافت فایل MP4…"
+                        val saved = withContext(Dispatchers.IO) { downloadAndSave(context, base, result) }
+                        savedUri = saved.uri
+                        progress = 1f
+                        val voice = if (saved.audioIncluded) "همراه گویندگی" else "بدون گویندگی"
+                        status = "ویدیوی «${saved.title}» با ${saved.sceneCount} صحنه، $voice ساخته و ذخیره شد."
                     } catch (e: Exception) {
                         status = "ساخت ویدیو ناموفق بود: " + (e.message ?: "خطای نامشخص")
                     } finally {
@@ -108,6 +131,7 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (busy) "در حال ساخت…" else "ساخت و ذخیره ویدیو") }
 
+        if (busy) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
         Text(status, color = MaterialTheme.colorScheme.secondary)
         savedUri?.let { uri ->
             Text("فایل ذخیره‌شده: $uri", style = MaterialTheme.typography.bodySmall)
@@ -122,7 +146,7 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxWidth()
             ) { Text("پخش ویدیوی ساخته‌شده") }
         }
-        Text("نکته: در نسخه فعلی، موتور از سرویس‌دهندهٔ تنظیم‌شده در محیط سرور برای طراحی سناریو استفاده می‌کند. این بخش هنوز رندر کاملاً آفلاین روی خود گوشی نیست.", style = MaterialTheme.typography.bodySmall)
+        Text("توجه: موتور فعلاً روی رایانه یا سرور جداگانه اجرا می‌شود و تولید کاملاً آفلاین روی گوشی هنوز فعال نیست. تنظیم API موتور نیز باید روی سرور انجام شود.", style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -149,11 +173,11 @@ private data class VideoSaveResult(
     val audioIncluded: Boolean
 )
 
-private fun generateAndSave(context: Context, baseUrl: String, prompt: String): VideoSaveResult {
+private fun submitGeneration(baseUrl: String, prompt: String): String {
     val request = URL(baseUrl + "/v1/generate").openConnection() as HttpURLConnection
     request.requestMethod = "POST"
     request.connectTimeout = 20000
-    request.readTimeout = 900000
+    request.readTimeout = 30000
     request.doOutput = true
     request.setRequestProperty("Content-Type", "application/json; charset=utf-8")
     request.outputStream.use {
@@ -163,18 +187,29 @@ private fun generateAndSave(context: Context, baseUrl: String, prompt: String): 
     val response = (if (code in 200..299) request.inputStream else request.errorStream)
         ?.bufferedReader()?.use { it.readText() }.orEmpty()
     request.disconnect()
-    if (code !in 200..299) {
-        val detail = runCatching { JSONObject(response).optString("detail") }.getOrNull()
-        throw IllegalStateException("HTTP $code: " + (detail?.ifBlank { null } ?: response.take(600)))
+    if (code !in 200..299) throw IllegalStateException("HTTP $code: $response")
+    return JSONObject(response).optString("job_id").takeIf { it.isNotBlank() }
+        ?: throw IllegalStateException("سرور شناسه کار را برنگرداند.")
+}
+
+private fun readJob(baseUrl: String, jobId: String): JSONObject {
+    val connection = URL("$baseUrl/v1/jobs/$jobId").openConnection() as HttpURLConnection
+    connection.connectTimeout = 15000
+    connection.readTimeout = 20000
+    try {
+        val code = connection.responseCode
+        val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) throw IllegalStateException("دریافت وضعیت کار ناموفق بود: HTTP $code $body")
+        return JSONObject(body)
+    } finally {
+        connection.disconnect()
     }
-    val result = JSONObject(response)
+}
+
+private fun downloadAndSave(context: Context, baseUrl: String, result: JSONObject): VideoSaveResult {
     val videoPath = result.optString("video_url")
     if (videoPath.isBlank()) throw IllegalStateException("پاسخ موتور نشانی فایل ویدیو ندارد.")
-    val plan = result.optJSONObject("plan")
-    val title = plan?.optString("title")?.takeIf { !it.isNullOrBlank() } ?: "ویدیوی جدید"
-    val sceneCount = plan?.optJSONArray("scenes")?.length() ?: 0
-    val audioIncluded = result.optBoolean("audio_included", false)
-
     val videoUrl = if (videoPath.startsWith("http://") || videoPath.startsWith("https://")) {
         videoPath
     } else {
@@ -206,7 +241,12 @@ private fun generateAndSave(context: Context, baseUrl: String, prompt: String): 
         values.clear()
         values.put(MediaStore.Video.Media.IS_PENDING, 0)
         resolver.update(outputUri, values, null, null)
-        return VideoSaveResult(outputUri, title, sceneCount, audioIncluded)
+        return VideoSaveResult(
+            outputUri,
+            result.optString("title", "ویدیوی جدید"),
+            result.optInt("scene_count", 0),
+            result.optBoolean("audio_included", false)
+        )
     } catch (e: Exception) {
         resolver.delete(outputUri, null, null)
         throw e
