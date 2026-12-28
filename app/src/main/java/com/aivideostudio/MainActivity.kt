@@ -86,6 +86,8 @@ data class ChatMessage(
     val attachmentUri: String? = null
 )
 
+data class ChatSession(val id: String, val title: String, val updatedAt: Long, val messages: List<ChatMessage>)
+
 data class ProviderConfig(
     val baseUrl: String = "https://api.openai.com/v1",
     val apiKey: String = "",
@@ -117,8 +119,14 @@ private fun StudioTheme(content: @Composable () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StudioApp(context: Context) {
-    val messages = remember {
-        mutableStateListOf<ChatMessage>().apply { addAll(loadMessages(context)) }
+    val sessions = remember { mutableStateListOf<ChatSession>().apply { addAll(loadSessions(context)) } }
+    if (sessions.isEmpty()) {
+        sessions.add(ChatSession(java.util.UUID.randomUUID().toString(), "گفت‌وگوی جدید", System.currentTimeMillis(), emptyList()))
+        saveSessions(context, sessions)
+    }
+    var activeChatId by rememberSaveable { mutableStateOf(sessions.first().id) }
+    val messages = remember(activeChatId) {
+        mutableStateListOf<ChatMessage>().apply { addAll(sessions.firstOrNull { it.id == activeChatId }?.messages.orEmpty()) }
     }
     var draft by rememberSaveable { mutableStateOf("") }
     var selectedPage by rememberSaveable { mutableStateOf(CHAT_PAGE) }
@@ -145,7 +153,7 @@ private fun StudioApp(context: Context) {
                 attachmentName = name,
                 attachmentUri = uri.toString()
             ))
-            saveMessages(context, messages)
+            persistActiveSession(context, sessions, activeChatId, messages)
         }
     }
 
@@ -161,17 +169,33 @@ private fun StudioApp(context: Context) {
                     Text("فضای تولید محتوای هوشمند", color = Color(0xFFAAAAB8), style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.size(18.dp))
                     NavigationDrawerItem(
-                        label = { Text(CHAT_PAGE) },
-                        selected = selectedPage == CHAT_PAGE,
+                        label = { Text("گفت‌وگوی جدید") },
+                        selected = false,
                         onClick = {
-                            messages.clear()
-                            saveMessages(context, messages)
+                            persistActiveSession(context, sessions, activeChatId, messages)
+                            val fresh = ChatSession(java.util.UUID.randomUUID().toString(), "گفت‌وگوی جدید", System.currentTimeMillis(), emptyList())
+                            sessions.add(0, fresh)
+                            activeChatId = fresh.id
                             selectedPage = CHAT_PAGE
                             chatError = null
+                            saveSessions(context, sessions)
                             scope.launch { drawerState.close() }
                         },
                         icon = { Icon(Icons.Default.Add, contentDescription = null) }
                     )
+                    sessions.forEach { session ->
+                        NavigationDrawerItem(
+                            label = { Text(session.title, maxLines = 1) },
+                            selected = selectedPage == CHAT_PAGE && activeChatId == session.id,
+                            onClick = {
+                                persistActiveSession(context, sessions, activeChatId, messages)
+                                activeChatId = session.id
+                                selectedPage = CHAT_PAGE
+                                chatError = null
+                                scope.launch { drawerState.close() }
+                            }
+                        )
+                    }
                     Divider(Modifier.padding(vertical = 12.dp), color = Color(0xFF343642))
                     listOf(AI_PAGE, "تولید ویدیو", "کتابخانه مهارت‌ها و پروتکل‌ها", "سناریو و صحنه‌ها",
                         "استودیوی صدا", "تدوین و خروجی", "پروژه‌های من", "فایل‌ها و رسانه‌ها", SETTINGS_PAGE
@@ -230,7 +254,7 @@ private fun StudioApp(context: Context) {
                                         draft = ""
                                         chatError = null
                                         messages.add(ChatMessage(System.currentTimeMillis(), clean, true))
-                                        saveMessages(context, messages)
+                                        persistActiveSession(context, sessions, activeChatId, messages)
                                         sending = true
                                         scope.launch {
                                             try {
@@ -238,7 +262,7 @@ private fun StudioApp(context: Context) {
                                                     ProviderApi.chat(ProviderStore.load(context), messages.toList())
                                                 }
                                                 messages.add(ChatMessage(System.currentTimeMillis(), answer, false))
-                                                saveMessages(context, messages)
+                                                persistActiveSession(context, sessions, activeChatId, messages)
                                             } catch (e: Exception) {
                                                 chatError = e.message ?: "ارتباط با سرویس‌دهنده ناموفق بود."
                                             } finally {
@@ -515,35 +539,70 @@ private fun queryDisplayName(context: Context, uri: Uri): String? {
     }
 }
 
-private fun loadMessages(context: Context): List<ChatMessage> {
-    return runCatching {
-        val raw = context.getSharedPreferences("studio_local", Context.MODE_PRIVATE).getString("messages", "[]") ?: "[]"
+private fun loadSessions(context: Context): List<ChatSession> = runCatching {
+    val prefs = context.getSharedPreferences("studio_local", Context.MODE_PRIVATE)
+    val raw = prefs.getString("sessions", null)
+    if (raw == null) {
+        val legacy = loadLegacyMessages(context)
+        if (legacy.isEmpty()) emptyList() else listOf(ChatSession(
+            java.util.UUID.randomUUID().toString(),
+            legacy.firstOrNull { it.fromUser }?.text?.take(36) ?: "گفت‌وگوی قبلی",
+            System.currentTimeMillis(), legacy
+        ))
+    } else {
         val array = JSONArray(raw)
         buildList {
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
-                add(ChatMessage(
-                    id = item.getLong("id"),
-                    text = item.getString("text"),
-                    fromUser = item.getBoolean("user"),
-                    attachmentName = item.optString("attachmentName").takeIf { it.isNotBlank() },
-                    attachmentUri = item.optString("attachmentUri").takeIf { it.isNotBlank() }
-                ))
+                val messagesArray = item.optJSONArray("messages") ?: JSONArray()
+                val messages = buildList {
+                    for (j in 0 until messagesArray.length()) {
+                        val m = messagesArray.getJSONObject(j)
+                        add(ChatMessage(m.getLong("id"), m.getString("text"), m.getBoolean("user"),
+                            m.optString("attachmentName").takeIf { it.isNotBlank() },
+                            m.optString("attachmentUri").takeIf { it.isNotBlank() }))
+                    }
+                }
+                add(ChatSession(item.getString("id"), item.optString("title", "گفت‌وگوی جدید"),
+                    item.optLong("updatedAt", 0L), messages))
             }
         }
-    }.getOrDefault(emptyList())
+    }
+}.getOrDefault(emptyList())
+
+private fun loadLegacyMessages(context: Context): List<ChatMessage> = runCatching {
+    val array = JSONArray(context.getSharedPreferences("studio_local", Context.MODE_PRIVATE)
+        .getString("messages", "[]") ?: "[]")
+    buildList {
+        for (i in 0 until array.length()) {
+            val m = array.getJSONObject(i)
+            add(ChatMessage(m.getLong("id"), m.getString("text"), m.getBoolean("user"),
+                m.optString("attachmentName").takeIf { it.isNotBlank() },
+                m.optString("attachmentUri").takeIf { it.isNotBlank() }))
+        }
+    }
+}.getOrDefault(emptyList())
+
+private fun persistActiveSession(context: Context, sessions: MutableList<ChatSession>, activeId: String, messages: List<ChatMessage>) {
+    val index = sessions.indexOfFirst { it.id == activeId }
+    if (index < 0) return
+    val title = messages.firstOrNull { it.fromUser && it.attachmentName == null }?.text
+        ?.replace(Regex("\\s+"), " ")?.trim()?.take(36)?.takeIf { it.isNotBlank() } ?: "گفت‌وگوی جدید"
+    sessions[index] = sessions[index].copy(title = title, updatedAt = System.currentTimeMillis(), messages = messages.toList())
+    saveSessions(context, sessions)
 }
 
-private fun saveMessages(context: Context, messages: List<ChatMessage>) {
+private fun saveSessions(context: Context, sessions: List<ChatSession>) {
     val array = JSONArray()
-    messages.forEach { message ->
-        array.put(JSONObject()
-            .put("id", message.id)
-            .put("text", message.text)
-            .put("user", message.fromUser)
-            .put("attachmentName", message.attachmentName)
-            .put("attachmentUri", message.attachmentUri))
+    sessions.forEach { session ->
+        val messageArray = JSONArray()
+        session.messages.forEach { m ->
+            messageArray.put(JSONObject().put("id", m.id).put("text", m.text).put("user", m.fromUser)
+                .put("attachmentName", m.attachmentName).put("attachmentUri", m.attachmentUri))
+        }
+        array.put(JSONObject().put("id", session.id).put("title", session.title)
+            .put("updatedAt", session.updatedAt).put("messages", messageArray))
     }
-    context.getSharedPreferences("studio_local", Context.MODE_PRIVATE)
-        .edit().putString("messages", array.toString()).apply()
+    context.getSharedPreferences("studio_local", Context.MODE_PRIVATE).edit()
+        .putString("sessions", array.toString()).apply()
 }
