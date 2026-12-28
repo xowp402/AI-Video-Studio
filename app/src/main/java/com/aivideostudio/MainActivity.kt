@@ -603,10 +603,13 @@ private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifi
                     fallbackBaseUrl.trim().trimEnd('/'), fallbackApiKey.trim(), fallbackModel.trim())
                 if (config.baseUrl.isBlank() || config.apiKey.isBlank() || config.model.isBlank()) {
                     status = "ابتدا آدرس، کلید و مدل را وارد کن."
+                } else if ((config.fallbackBaseUrl.isNotBlank() || config.fallbackModel.isNotBlank()) &&
+                    (config.fallbackBaseUrl.isBlank() || config.fallbackApiKey.isBlank() || config.fallbackModel.isBlank())) {
+                    status = "برای فعال‌کردن سرویس پشتیبان، آدرس، کلید و مدل آن را کامل وارد کن."
                 } else {
                     ProviderStore.save(context, config)
                     busy = true
-                    status = "در حال آزمایش اتصال…"
+                    status = "در حال آزمایش اتصال سرویس اصلی…"
                     scope.launch {
                         status = try {
                             withContext(Dispatchers.IO) { ProviderApi.test(config) }
@@ -848,7 +851,7 @@ private object ProviderApi {
                 throw primaryError
             }
             try {
-                request(
+                "⚠️ سرویس اصلی پاسخ نداد؛ این پاسخ با سرویس پشتیبان تولید شد.\n\n" + request(
                     ProviderConfig(config.fallbackBaseUrl, config.fallbackApiKey, config.fallbackModel),
                     payload,
                     1200
