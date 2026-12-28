@@ -20,3 +20,31 @@ def test_render_mp4(tmp_path):
     output=tmp_path/"sample.mp4"
     render_video(sample_plan(),str(output))
     assert output.exists() and output.stat().st_size>1000
+
+
+def test_generate_returns_download_url(monkeypatch, tmp_path):
+    from app import main
+    plan = sample_plan()
+    monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(main, "create_plan", lambda prompt, passes: plan)
+
+    def fake_render(_plan, destination):
+        Path(destination).write_bytes(b"fake-mp4-content")
+
+    monkeypatch.setattr(main, "render_video", fake_render)
+    monkeypatch.setattr(main, "synthesize_narration", lambda *args: None)
+
+    result = main.generate(main.GenerateRequest(prompt="یک ویدیوی آزمایشی بساز", qa_passes=0))
+    assert result["status"] == "completed"
+    assert result["video_url"] == f"/v1/videos/{result['job_id']}"
+    assert (tmp_path / f"{result['job_id']}.mp4").read_bytes() == b"fake-mp4-content"
+
+
+def test_video_download_rejects_invalid_job_id():
+    import pytest
+    from fastapi import HTTPException
+    from app.main import download_video
+
+    with pytest.raises(HTTPException) as error:
+        download_video("../secret")
+    assert error.value.status_code == 404
