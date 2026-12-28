@@ -1000,14 +1000,14 @@ private object ProviderApi {
         fun writeText(value: String) {
             output.write(value.toByteArray(Charsets.UTF_8))
         }
-        writeText("--$boundary\\r\\n")
-        writeText("Content-Disposition: form-data; name=\"model\"\\r\\n\\r\\n")
-        writeText("whisper-1\\r\\n")
-        writeText("--$boundary\\r\\n")
-        writeText("Content-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\\r\\n")
-        writeText("Content-Type: $contentType\\r\\n\\r\\n")
+        writeText("--$boundary\r\n")
+        writeText("Content-Disposition: form-data; name=\"model\"\r\n\r\n")
+        writeText("whisper-1\r\n")
+        writeText("--$boundary\r\n")
+        writeText("Content-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\r\n")
+        writeText("Content-Type: $contentType\r\n\r\n")
         output.write(audioBytes)
-        writeText("\\r\\n--$boundary--\\r\\n")
+        writeText("\r\n--$boundary--\r\n")
         val requestBody = output.toByteArray()
 
         fun send(target: ProviderConfig): String {
