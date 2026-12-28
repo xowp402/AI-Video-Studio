@@ -34,3 +34,19 @@ navigation placeholders. It does not yet connect to AI providers or generate vid
 - Selected files are not uploaded to any AI provider yet.
 - Feature destinations remain placeholders.
 - No APK build has been verified in this environment.
+
+
+## Android video-generation milestone (0.3.0)
+
+- A dedicated video-generation screen is available from the navigation drawer.
+- The screen can check the configured engine's `/health` endpoint.
+- It submits a prompt to `POST /v1/generate`, waits for the synchronous render, downloads the MP4 from `GET /v1/videos/{job_id}`, and saves it to the Android shared Movies/AI Video Studio collection.
+- The backend returns a stable job identifier, video URL, audio-included flag, duration, and storyboard metadata.
+- Backend tests cover MP4 delivery metadata and reject malformed download identifiers.
+
+## Remaining work / limitations
+
+- The engine currently runs on a separate computer or server; it is not embedded as an offline renderer in the APK.
+- The server-side engine needs its own provider environment variables. Android chat-provider settings do not automatically configure the rendering server.
+- Generation is synchronous and has no resumable queue or live percentage progress yet.
+- Server authentication, encrypted transport deployment, multi-project history, real attachment ingestion, and production release signing remain future work.
