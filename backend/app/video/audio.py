@@ -14,7 +14,7 @@ def synthesize_narration(text: str, language: str, destination: str) -> str | No
     except ImportError:
         return None
     voices = {
-        "fa": os.getenv("AVS_TTS_VOICE", "fa-IR-DilaraNeural"),
+        "fa": os.getenv("AVS_TTS_VOICE", "fa-IR-FaridNeural"),
         "en": os.getenv("AVS_TTS_VOICE", "en-US-GuyNeural"),
         "ar": os.getenv("AVS_TTS_VOICE", "ar-SA-HamedNeural"),
         "es": os.getenv("AVS_TTS_VOICE", "es-ES-AlvaroNeural"),
