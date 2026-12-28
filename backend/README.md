@@ -1,0 +1,50 @@
+# AI Video Studio — Python rendering engine (0.3.0)
+
+## Provider settings
+
+The engine uses an OpenAI-compatible `/chat/completions` endpoint. For quick local setup, edit `backend/app/config.py` and fill `API_BASE_URL`, `API_KEY`, and `MODEL_NAME`. Environment variables override these values. Alternatively set:
+
+```bash
+AVS_API_BASE_URL=https://your-provider.example/v1
+AVS_API_KEY=your-secret-key
+AVS_MODEL=your-model-name
+```
+
+Do not commit real API keys. The environment variables are preferred over hard-coding credentials in a distributable APK.
+
+## Run locally
+
+Install FFmpeg and Python 3.10+, then:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate   # Windows: .venv\\Scripts\\activate
+pip install -r requirements.txt
+pip install -e .
+python -m app.cli
+```
+
+For the HTTP API:
+
+```bash
+uvicorn app.main:app --host 127.0.0.1 --port 8765
+```
+
+`GET /health` checks the service. `POST /v1/generate` accepts `{"prompt":"...","qa_passes":2}`.
+
+Optional multilingual TTS adapter: install `edge-tts`, then call `app.video.audio.synthesize_narration`. It requires internet access. Android's native TextToSpeech adapter is intended for the APK integration milestone.
+
+## Rendering model
+
+- The LLM creates a structured storyboard, not arbitrary Python source code.
+- The complete storyboard is rechecked in multiple QA passes.
+- Each visual object is rendered onto an independent full-canvas RGBA layer.
+- Clipping is isolated to the object that owns the mask; no shared global clip region is allowed.
+- Scene identity and camera movement are checked to catch exact duplicate shots.
+- FFmpeg encodes frames to H.264 MP4.
+
+The original Python files are not rewritten or appended at runtime. The CLI imports stable modules and starts a temporary render job. This is safer, debuggable, and prevents a failed render from corrupting the main program.
+
+## Android status
+
+The Android shell remains Kotlin/Jetpack Compose. This Python engine is a backend module, not yet embedded in the APK. A complete on-device APK requires an Android SDK/Gradle build environment and a deliberate Python runtime integration (or a local service packaged with the app). The current build container has no Android SDK or Gradle, so it cannot honestly produce or verify an installable APK here.

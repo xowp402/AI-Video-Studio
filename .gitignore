@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+.env
+.venv/
+__pycache__/
+*.py[cod]
+backend/outputs/*.mp4
