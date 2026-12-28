@@ -87,7 +87,7 @@ def test_generate_rejects_partial_provider_settings():
         provider_api_key="temporary-test-key",
     )
     with pytest.raises(HTTPException) as error:
-        main.generate(request, BackgroundTasks())
+        main.generate(request, BackgroundTasks(), engine_token=None)
     assert error.value.status_code == 422
 
 
