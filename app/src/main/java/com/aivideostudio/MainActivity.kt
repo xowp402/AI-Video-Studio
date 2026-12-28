@@ -825,6 +825,11 @@ private object ProviderApi {
                         parts.put(JSONObject().put("type", "image_url").put("image_url",
                             JSONObject().put("url", "data:$mime;base64,$encoded")))
                     }
+                    mime == "application/pdf" || name.endsWith(".pdf", true) -> {
+                        val extracted = PdfAttachmentReader.extract(context, uri)
+                        parts.put(JSONObject().put("type", "text")
+                            .put("text", "متن استخراج‌شده از فایل PDF با نام $name:\n$extracted"))
+                    }
                     mime.startsWith("text/") || name.endsWith(".txt", true) ||
                         name.endsWith(".md", true) || name.endsWith(".csv", true) ||
                         name.endsWith(".json", true) || name.endsWith(".xml", true) -> {
@@ -840,7 +845,7 @@ private object ProviderApi {
                             .put("text", "محتوای فایل $name:\n$text"))
                     }
                     else -> throw IllegalStateException(
-                        "این نوع فایل هنوز قابل پردازش نیست: $name. فعلاً تصویر و فایل متنی پشتیبانی می‌شوند."
+                        "این نوع فایل هنوز قابل پردازش نیست: $name. فعلاً تصویر، PDF و فایل متنی پشتیبانی می‌شوند."
                     )
                 }
                 payload.put(JSONObject().put("role", "user").put("content", parts))
