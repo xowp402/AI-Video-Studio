@@ -36,10 +36,19 @@ def test_generate_job_tracks_progress_and_returns_download_url(monkeypatch, tmp_
     monkeypatch.setattr(main, "render_video", fake_render)
     monkeypatch.setattr(main, "synthesize_narration", lambda *args: None)
 
-    job_id = "abc123def456"
-    main.JOBS[job_id] = {"job_id": job_id, "status": "queued", "progress": 0}
-    main._process_job(job_id, "یک ویدیوی آزمایشی بساز", 0)
+    from fastapi import BackgroundTasks
+    tasks = BackgroundTasks()
+    response = main.generate(
+        main.GenerateRequest(prompt="یک ویدیوی آزمایشی بساز", qa_passes=0),
+        tasks,
+    )
+    job_id = response["job_id"]
+    assert response["status"] == "queued"
+    assert response["status_url"] == f"/v1/jobs/{job_id}"
+    assert main.get_job(job_id)["status"] == "queued"
 
+    task = tasks.tasks[0]
+    task.func(*task.args, **task.kwargs)
     job = main.get_job(job_id)
     assert job["status"] == "completed"
     assert job["progress"] == 100
