@@ -1,14 +1,23 @@
 # AI Video Studio
 
-Android-first AI video studio project. Current source package contains:
-- Kotlin + Jetpack Compose Android chat shell (v0.2.0 foundation).
-- Python 0.3.0 storyboard planner and frame renderer.
-- OpenAI-compatible provider configuration via URL, API key, and model.
-- Whole-storyboard QA passes, distinct-scene validation, layered Pillow rendering, and FFmpeg MP4 encoding.
-- Optional multilingual TTS adapter.
+AI Video Studio is an Android-first project for AI-assisted video planning, generation, and export.
 
-## Important build status
+## Current implemented foundation
 
-This is an expanded source milestone, **not a completed or verified APK**. The current environment has Java 21 and FFmpeg but no Android SDK and no Gradle installation. Android packaging and in-app Python runtime integration remain outstanding. Do not treat the Python backend as already embedded in the APK.
+- Kotlin + Jetpack Compose Android interface with persistent chats and project groups.
+- Long-press chat actions for rename and delete.
+- OpenAI-compatible chat provider configuration, encrypted API-key storage, model discovery, and optional backup provider.
+- Chat attachments: image and text-based files are converted into supported chat content; other formats are explicitly rejected until implemented.
+- Python/FastAPI video engine with storyboard planning, QA passes, layered rendering, FFmpeg MP4 output, optional narration, job progress, and download endpoints.
+- Android video screen with job polling, MP4 saving to Movies/AI Video Studio, and recent-video history.
+- Optional engine access token, stored encrypted on Android and checked by the backend when configured.
 
-See `backend/README.md` for running the Python engine and configuring the AI provider.
+## Important limitations
+
+This is an active development project, not a finished production application. The Python video engine runs separately on a computer or server; it is not embedded in the APK. Fully offline on-device video generation, durable job recovery after server restart, production deployment hardening, and end-to-end testing on a physical Android device remain outstanding. Some navigation sections are placeholders.
+
+A successful CI build confirms source tests and APK compilation only; it does not by itself establish that every feature is complete or production-ready.
+
+## Build and backend
+
+See `backend/README.md` for engine setup, provider configuration, and secure connection instructions. The GitHub Actions workflow builds a debug APK and packages the source tree for development verification.
