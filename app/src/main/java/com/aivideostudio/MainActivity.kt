@@ -582,7 +582,8 @@ private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifi
         ) { showFallbackKey = !showFallbackKey }
         Button(
             onClick = {
-                val config = ProviderConfig(baseUrl.trim().trimEnd('/'), apiKey.trim(), model.trim())
+                val config = ProviderConfig(baseUrl.trim().trimEnd('/'), apiKey.trim(), model.trim(),
+                    fallbackBaseUrl.trim().trimEnd('/'), fallbackApiKey.trim(), fallbackModel.trim())
                 if (config.baseUrl.isBlank() || config.apiKey.isBlank() || config.model.isBlank()) {
                     status = "هر سه فیلد اصلی آدرس، کلید و مدل باید تکمیل شوند."
                 } else if ((config.fallbackBaseUrl.isNotBlank() || config.fallbackModel.isNotBlank()) &&
@@ -598,7 +599,8 @@ private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifi
         ) { Text("ذخیره تنظیمات") }
         Button(
             onClick = {
-                val config = ProviderConfig(baseUrl.trim().trimEnd('/'), apiKey.trim(), model.trim())
+                val config = ProviderConfig(baseUrl.trim().trimEnd('/'), apiKey.trim(), model.trim(),
+                    fallbackBaseUrl.trim().trimEnd('/'), fallbackApiKey.trim(), fallbackModel.trim())
                 if (config.baseUrl.isBlank() || config.apiKey.isBlank() || config.model.isBlank()) {
                     status = "ابتدا آدرس، کلید و مدل را وارد کن."
                 } else {
@@ -620,7 +622,7 @@ private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifi
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (busy) "در حال بررسی…" else "آزمایش اتصال") }
         Text(status, color = if (status.startsWith("اتصال ناموفق")) Color(0xFFFF9B9B) else Color(0xFF9ED9B8))
-        Text("پیوست‌های تصویری و فایل‌های متنی هنگام ارسال پیام به مدل فرستاده می‌شوند. PDF، ویدیو و فایل‌های حجیم هنوز پردازش نمی‌شوند. تولید MP4 از صفحه جداگانه موتور ویدیو انجام می‌شود.", color = Color(0xFFAAAAB8), style = MaterialTheme.typography.bodySmall)
+        Text("در صورت خطای سرویس اصلی، در صورت تکمیل تنظیمات پشتیبان، برنامه به‌صورت خودکار تلاش دوم را انجام می‌دهد. پیوست‌های تصویری و فایل‌های متنی پشتیبانی می‌شوند؛ PDF و ویدیو هنوز پردازش نمی‌شوند.", color = Color(0xFFAAAAB8), style = MaterialTheme.typography.bodySmall)
     }
 }
 
