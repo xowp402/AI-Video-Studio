@@ -1,18 +1,17 @@
 name: AI Video Studio APK
-# Rebuild trigger: use GitHub-hosted Android and Python build environments.
-
 on:
   push:
     branches:
       - avs/github-actions-apk-build
     paths:
-      - bootstrap/chunks/**
       - app/**
+      - backend/**
+      - docs/**
       - .github/workflows/build-apk.yml
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -22,21 +21,7 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Reconstruct and expand source archive
-        run: |
-          cat bootstrap/chunks/part*.txt | base64 --decode > bootstrap/source.zip
-          unzip -t bootstrap/source.zip
-          unzip -oq bootstrap/source.zip -d .
-          sed -i '/^import androidx.compose.foundation.layout.weight$/d' app/src/main/java/com/aivideostudio/MainActivity.kt
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if ! git diff --cached --quiet; then
-            git commit -m "Import AI Video Studio source files"
-            git push
-          fi
-
-      - name: Install FFmpeg for MP4 renderer tests
+      - name: Install FFmpeg for renderer tests
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
