@@ -50,7 +50,13 @@ The original Python files are not rewritten or appended at runtime. The CLI impo
 The Android shell remains Kotlin/Jetpack Compose. This Python engine is a backend module, not yet embedded in the APK. A complete on-device APK requires an Android SDK/Gradle build environment and a deliberate Python runtime integration (or a local service packaged with the app). The current build container has no Android SDK or Gradle, so it cannot honestly produce or verify an installable APK here.
 
 
-## Android video-generation connection (0.4.0)
+## App provider settings for video generation (0.6.0)
+
+The Android app can pass its saved provider URL, model, and API key to the engine for a single generation job. The engine keeps those values in memory for that job only and does not write them to its configuration file or job status response. The app sends this secret only when the engine URL uses HTTPS, or a local loopback address used for development. For a plain HTTP LAN address, the app deliberately does not transmit the key; configure the engine with environment variables instead.
+
+The provider settings are used for both initial storyboard planning and every storyboard QA pass. If no provider settings are included in the request, the engine uses its server-side environment/configuration as before.
+
+## Android video-generation connection (0.6.0)
 
 The Android app's **تولید ویدیو** screen connects to this HTTP service:
 1. Start the engine with `uvicorn app.main:app --host 0.0.0.0 --port 8765`.
