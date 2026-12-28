@@ -524,7 +524,7 @@ private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifi
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (busy) "در حال بررسی…" else "آزمایش اتصال") }
         Text(status, color = if (status.startsWith("اتصال ناموفق")) Color(0xFFFF9B9B) else Color(0xFF9ED9B8))
-        Text("نکته: فعلاً چت متنی به مدل متصل است. ارسال محتوای فایل و تولید MP4 هنوز به موتور ویدیو متصل نشده‌اند.", color = Color(0xFFAAAAB8), style = MaterialTheme.typography.bodySmall)
+        Text("پیوست‌های تصویری و فایل‌های متنی هنگام ارسال پیام به مدل فرستاده می‌شوند. PDF، ویدیو و فایل‌های حجیم هنوز پردازش نمی‌شوند. تولید MP4 از صفحه جداگانه موتور ویدیو انجام می‌شود.", color = Color(0xFFAAAAB8), style = MaterialTheme.typography.bodySmall)
     }
 }
 
