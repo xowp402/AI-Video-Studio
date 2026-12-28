@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 
 private data class VideoHistoryItem(
@@ -112,7 +113,13 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
                     savedUri = null
                     status = "در حال ثبت درخواست ساخت ویدیو…"
                     try {
-                        val jobId = withContext(Dispatchers.IO) { submitGeneration(base, idea) }
+                        val savedProvider = ProviderStore.load(context)
+                        val canTransferProvider = savedProvider.apiKey.isNotBlank() && canSafelySendProviderConfig(base)
+                        if (savedProvider.apiKey.isNotBlank() && !canTransferProvider) {
+                            status = "برای امنیت، کلید API از طریق HTTP شبکه ارسال نمی‌شود؛ موتور باید از تنظیمات محیطی خودش استفاده کند یا نشانی HTTPS داشته باشد."
+                        }
+                        val providerForEngine = if (canTransferProvider) savedProvider else null
+                        val jobId = withContext(Dispatchers.IO) { submitGeneration(base, idea, providerForEngine) }
                         var finished: JSONObject? = null
                         var attempts = 0
                         while (finished == null && attempts < 900) {
@@ -209,15 +216,28 @@ private data class VideoSaveResult(
     val audioIncluded: Boolean
 )
 
-private fun submitGeneration(baseUrl: String, prompt: String): String {
+private fun canSafelySendProviderConfig(baseUrl: String): Boolean {
+    val parsed = runCatching { URI(baseUrl) }.getOrNull() ?: return false
+    val scheme = parsed.scheme?.lowercase().orEmpty()
+    val host = parsed.host?.lowercase().orEmpty()
+    return scheme == "https" || (scheme == "http" && host in setOf("localhost", "127.0.0.1", "10.0.2.2", "::1"))
+}
+
+private fun submitGeneration(baseUrl: String, prompt: String, provider: ProviderConfig?): String {
     val request = URL(baseUrl + "/v1/generate").openConnection() as HttpURLConnection
     request.requestMethod = "POST"
     request.connectTimeout = 20000
     request.readTimeout = 30000
     request.doOutput = true
     request.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+    val payload = JSONObject().put("prompt", prompt).put("qa_passes", 1)
+    provider?.let { config ->
+        payload.put("provider_base_url", config.baseUrl)
+            .put("provider_api_key", config.apiKey)
+            .put("provider_model", config.model)
+    }
     request.outputStream.use {
-        it.write(JSONObject().put("prompt", prompt).put("qa_passes", 1).toString().toByteArray(Charsets.UTF_8))
+        it.write(payload.toString().toByteArray(Charsets.UTF_8))
     }
     val code = request.responseCode
     val response = (if (code in 200..299) request.inputStream else request.errorStream)
