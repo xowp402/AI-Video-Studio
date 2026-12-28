@@ -155,7 +155,7 @@ def render_frame(scene: Scene, plan: VideoPlan, t: float, scene_index: int) -> I
     _subtitle(img,scene.subtitle,w,h)
     return img.convert("RGB")
 
-def render_video(plan: VideoPlan, output: str, fps: int | None = None) -> str:
+def render_video(plan: VideoPlan, output: str, fps: int | None = None, progress_callback=None) -> str:
     fps=fps or plan.fps
     output=str(Path(output).resolve()); Path(output).parent.mkdir(parents=True,exist_ok=True)
     ffmpeg=os.getenv("AVS_FFMPEG", "ffmpeg")
@@ -168,6 +168,8 @@ def render_video(plan: VideoPlan, output: str, fps: int | None = None) -> str:
                 frame=render_frame(scene,plan,local/fps,idx)
                 frame.save(os.path.join(tmp,f"frame_{frame_no:07d}.jpg"),quality=92)
                 frame_no+=1
+            if progress_callback:
+                progress_callback((idx + 1) / max(1, len(plan.scenes)))
         cmd=[ffmpeg,"-y","-framerate",str(fps),"-i",os.path.join(tmp,"frame_%07d.jpg"),"-c:v","libx264","-pix_fmt","yuv420p","-movflags","+faststart",output]
         run=subprocess.run(cmd,capture_output=True,text=True)
         if run.returncode: raise RuntimeError("FFmpeg render failed: "+run.stderr[-1800:])
