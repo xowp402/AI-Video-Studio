@@ -155,7 +155,7 @@ private fun StudioApp(context: Context) {
             val name = queryDisplayName(context, uri) ?: "فایل انتخاب‌شده"
             messages.add(ChatMessage(
                 id = System.currentTimeMillis(),
-                text = "فایل به گفت‌وگو پیوست شد. (ارسال محتوای فایل به مدل هنوز فعال نیست.)",
+                text = "لطفاً فایل پیوست‌شده را بررسی کن: $name",
                 fromUser = true,
                 attachmentName = name,
                 attachmentUri = uri.toString()
@@ -369,7 +369,7 @@ private fun StudioApp(context: Context) {
                                         scope.launch {
                                             try {
                                                 val answer = withContext(Dispatchers.IO) {
-                                                    ProviderApi.chat(ProviderStore.load(context), messages.toList())
+                                                    ProviderApi.chat(context, ProviderStore.load(context), messages.toList())
                                                 }
                                                 messages.add(ChatMessage(System.currentTimeMillis(), answer, false))
                                                 persistActiveSession(context, sessions, activeChatId, messages)
@@ -637,14 +637,52 @@ private object ProviderApi {
         request(config, JSONArray().put(JSONObject().put("role", "user").put("content", "Reply with OK.")), 8)
     }
 
-    fun chat(config: ProviderConfig, history: List<ChatMessage>): String {
+    fun chat(context: Context, config: ProviderConfig, history: List<ChatMessage>): String {
         if (config.apiKey.isBlank()) throw IllegalStateException("ابتدا در تنظیمات کلید API را وارد کن.")
         val payload = JSONArray()
         payload.put(JSONObject().put("role", "system").put("content",
             "You are AI Video Studio, a helpful assistant that helps plan and create videos. Reply in the user's language."))
         history.takeLast(24).forEach { message ->
-            if (message.attachmentName == null) {
+            if (message.attachmentUri == null) {
                 payload.put(JSONObject().put("role", if (message.fromUser) "user" else "assistant").put("content", message.text))
+            } else {
+                val parts = JSONArray()
+                parts.put(JSONObject().put("type", "text").put("text", message.text))
+                val uri = Uri.parse(message.attachmentUri)
+                val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+                val name = message.attachmentName.orEmpty()
+                when {
+                    mime.startsWith("image/") -> {
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                            val data = input.readNBytes(4 * 1024 * 1024 + 1)
+                            if (data.size > 4 * 1024 * 1024) {
+                                throw IllegalStateException("حجم تصویر بیش از ۴ مگابایت است.")
+                            }
+                            data
+                        } ?: throw IllegalStateException("خواندن تصویر پیوست‌شده ممکن نشد.")
+                        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                        parts.put(JSONObject().put("type", "image_url").put("image_url",
+                            JSONObject().put("url", "data:$mime;base64,$encoded")))
+                    }
+                    mime.startsWith("text/") || name.endsWith(".txt", true) ||
+                        name.endsWith(".md", true) || name.endsWith(".csv", true) ||
+                        name.endsWith(".json", true) || name.endsWith(".xml", true) -> {
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                            val data = input.readNBytes(512 * 1024 + 1)
+                            if (data.size > 512 * 1024) {
+                                throw IllegalStateException("حجم فایل متنی بیش از ۵۱۲ کیلوبایت است.")
+                            }
+                            data
+                        } ?: throw IllegalStateException("خواندن فایل متنی ممکن نشد.")
+                        val text = String(bytes, Charsets.UTF_8)
+                        parts.put(JSONObject().put("type", "text")
+                            .put("text", "محتوای فایل $name:\\n$text"))
+                    }
+                    else -> throw IllegalStateException(
+                        "این نوع فایل هنوز قابل پردازش نیست: $name. فعلاً تصویر و فایل متنی پشتیبانی می‌شوند."
+                    )
+                }
+                payload.put(JSONObject().put("role", "user").put("content", parts))
             }
         }
         return request(config, payload, 1200)
