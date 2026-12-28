@@ -67,6 +67,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
@@ -632,6 +634,22 @@ private fun FeaturePlaceholder(title: String, modifier: Modifier = Modifier) {
     }
 }
 
+private fun readLimitedBytes(input: InputStream, maxBytes: Int): ByteArray {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        total += count
+        if (total > maxBytes) {
+            throw IllegalStateException("حجم فایل از حد مجاز بیشتر است.")
+        }
+        output.write(buffer, 0, count)
+    }
+    return output.toByteArray()
+}
+
 private object ProviderApi {
     fun test(config: ProviderConfig) {
         request(config, JSONArray().put(JSONObject().put("role", "user").put("content", "Reply with OK.")), 8)
@@ -654,7 +672,7 @@ private object ProviderApi {
                 when {
                     mime.startsWith("image/") -> {
                         val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-                            val data = input.readNBytes(4 * 1024 * 1024 + 1)
+                            val data = readLimitedBytes(input, 4 * 1024 * 1024)
                             if (data.size > 4 * 1024 * 1024) {
                                 throw IllegalStateException("حجم تصویر بیش از ۴ مگابایت است.")
                             }
@@ -668,7 +686,7 @@ private object ProviderApi {
                         name.endsWith(".md", true) || name.endsWith(".csv", true) ||
                         name.endsWith(".json", true) || name.endsWith(".xml", true) -> {
                         val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-                            val data = input.readNBytes(512 * 1024 + 1)
+                            val data = readLimitedBytes(input, 512 * 1024)
                             if (data.size > 512 * 1024) {
                                 throw IllegalStateException("حجم فایل متنی بیش از ۵۱۲ کیلوبایت است.")
                             }
@@ -676,7 +694,7 @@ private object ProviderApi {
                         } ?: throw IllegalStateException("خواندن فایل متنی ممکن نشد.")
                         val text = String(bytes, Charsets.UTF_8)
                         parts.put(JSONObject().put("type", "text")
-                            .put("text", "محتوای فایل $name:\\n$text"))
+                            .put("text", "محتوای فایل $name:\n$text"))
                     }
                     else -> throw IllegalStateException(
                         "این نوع فایل هنوز قابل پردازش نیست: $name. فعلاً تصویر و فایل متنی پشتیبانی می‌شوند."
