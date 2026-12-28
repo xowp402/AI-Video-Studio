@@ -15,5 +15,8 @@ class ProviderConfig:
     api_key: str = os.getenv("AVS_API_KEY", API_KEY)
     model: str = os.getenv("AVS_MODEL", MODEL_NAME)
     timeout_seconds: int = int(os.getenv("AVS_API_TIMEOUT", "90"))
+    fallback_base_url: str = os.getenv("AVS_FALLBACK_API_BASE_URL", "").rstrip("/")
+    fallback_api_key: str = os.getenv("AVS_FALLBACK_API_KEY", "")
+    fallback_model: str = os.getenv("AVS_FALLBACK_MODEL", "")
 
 PROVIDER = ProviderConfig()
