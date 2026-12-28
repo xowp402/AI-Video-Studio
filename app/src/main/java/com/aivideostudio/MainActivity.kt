@@ -635,7 +635,7 @@ private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifi
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (busy) "در حال بررسی…" else "آزمایش اتصال") }
         Text(status, color = if (status.startsWith("اتصال ناموفق")) Color(0xFFFF9B9B) else Color(0xFF9ED9B8))
-        Text("در صورت خطای سرویس اصلی، در صورت تکمیل تنظیمات پشتیبان، برنامه به‌صورت خودکار تلاش دوم را انجام می‌دهد. پیوست‌های تصویری و فایل‌های متنی پشتیبانی می‌شوند؛ PDF و ویدیو هنوز پردازش نمی‌شوند.", color = Color(0xFFAAAAB8), style = MaterialTheme.typography.bodySmall)
+        Text("در صورت خطای سرویس اصلی، سرویس پشتیبان نیز امتحان می‌شود. پیوست‌های تصویری، PDF، فایل‌های متنی، ویدیو (با نمونه‌برداری حداکثر ۵ فریم) و فایل‌های صوتی (با سرویس سازگار با /audio/transcriptions) پردازش می‌شوند.", color = Color(0xFFAAAAB8), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -925,6 +925,15 @@ private object ProviderApi {
                         val videoInfo = appendVideoKeyframes(context, uri, name, parts)
                         parts.put(JSONObject().put("type", "text").put("text", videoInfo))
                     }
+                    mime.startsWith("audio/") || name.endsWith(".mp3", true) ||
+                        name.endsWith(".m4a", true) || name.endsWith(".wav", true) ||
+                        name.endsWith(".aac", true) || name.endsWith(".ogg", true) ||
+                        name.endsWith(".opus", true) || name.endsWith(".flac", true) -> {
+                        val transcript = transcribeAudio(context, config, uri, name, mime)
+                        parts.put(JSONObject().put("type", "text").put(
+                            "text", "متن استخراج‌شده از فایل صوتی $name:\\n$transcript"
+                        ))
+                    }
                     mime == "application/pdf" || name.endsWith(".pdf", true) -> {
                         val extracted = PdfAttachmentReader.extract(context, uri)
                         parts.put(JSONObject().put("type", "text")
@@ -966,6 +975,83 @@ private object ProviderApi {
             } catch (fallbackError: Exception) {
                 throw IllegalStateException(
                     "سرویس اصلی و پشتیبان هر دو ناموفق بودند. خطای اصلی: " +
+                        (primaryError.message ?: "نامشخص") + "؛ خطای پشتیبان: " +
+                        (fallbackError.message ?: "نامشخص")
+                )
+            }
+        }
+    }
+
+    private fun transcribeAudio(
+        context: Context,
+        config: ProviderConfig,
+        uri: Uri,
+        fileName: String,
+        mimeType: String
+    ): String {
+        val audioBytes = context.contentResolver.openInputStream(uri)?.use { input ->
+            readLimitedBytes(input, 25 * 1024 * 1024)
+        } ?: throw IllegalStateException("خواندن فایل صوتی ممکن نشد.")
+        if (audioBytes.isEmpty()) throw IllegalStateException("فایل صوتی خالی است.")
+        val safeName = fileName.replace("\\", "_").replace("\"", "_").replace("\r", "_").replace("\n", "_")
+        val contentType = mimeType.takeIf { it.startsWith("audio/") } ?: "application/octet-stream"
+        val boundary = "----AVSAudio" + java.util.UUID.randomUUID().toString().replace("-", "")
+        val output = ByteArrayOutputStream()
+        fun writeText(value: String) {
+            output.write(value.toByteArray(Charsets.UTF_8))
+        }
+        writeText("--$boundary\\r\\n")
+        writeText("Content-Disposition: form-data; name=\"model\"\\r\\n\\r\\n")
+        writeText("whisper-1\\r\\n")
+        writeText("--$boundary\\r\\n")
+        writeText("Content-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\\r\\n")
+        writeText("Content-Type: $contentType\\r\\n\\r\\n")
+        output.write(audioBytes)
+        writeText("\\r\\n--$boundary--\\r\\n")
+        val requestBody = output.toByteArray()
+
+        fun send(target: ProviderConfig): String {
+            if (target.apiKey.isBlank() || target.baseUrl.isBlank()) {
+                throw IllegalStateException("تنظیمات سرویس‌دهنده صوتی کامل نیست.")
+            }
+            val connection = URL(target.baseUrl.trimEnd('/') + "/audio/transcriptions")
+                .openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 20000
+            connection.readTimeout = 180000
+            connection.doOutput = true
+            connection.setRequestProperty("Authorization", "Bearer " + target.apiKey)
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            try {
+                connection.outputStream.use { it.write(requestBody) }
+                val code = connection.responseCode
+                val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) {
+                    throw IllegalStateException("HTTP $code: " + response.take(500))
+                }
+                val transcript = JSONObject(response).optString("text")
+                return transcript.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("سرویس رونویسی متن خالی برگرداند.")
+            } finally {
+                connection.disconnect()
+            }
+        }
+
+        return try {
+            send(config)
+        } catch (primaryError: Exception) {
+            if (config.fallbackBaseUrl.isBlank() || config.fallbackApiKey.isBlank()) {
+                throw IllegalStateException(
+                    "رونویسی صوت با سرویس اصلی ناموفق بود. این سرویس باید /audio/transcriptions را پشتیبانی کند: " +
+                        (primaryError.message ?: "خطای نامشخص")
+                )
+            }
+            try {
+                send(ProviderConfig(config.fallbackBaseUrl, config.fallbackApiKey, "whisper-1"))
+            } catch (fallbackError: Exception) {
+                throw IllegalStateException(
+                    "رونویسی صوت با سرویس اصلی و پشتیبان ناموفق بود. خطای اصلی: " +
                         (primaryError.message ?: "نامشخص") + "؛ خطای پشتیبان: " +
                         (fallbackError.message ?: "نامشخص")
                 )
