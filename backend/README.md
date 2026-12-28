@@ -8,6 +8,9 @@ The engine uses an OpenAI-compatible `/chat/completions` endpoint. For quick loc
 AVS_API_BASE_URL=https://your-provider.example/v1
 AVS_API_KEY=your-secret-key
 AVS_MODEL=your-model-name
+AVS_FALLBACK_API_BASE_URL=https://backup-provider.example/v1
+AVS_FALLBACK_API_KEY=your-backup-secret
+AVS_FALLBACK_MODEL=your-backup-model
 ```
 
 Do not commit real API keys. The environment variables are preferred over hard-coding credentials in a distributable APK.
@@ -52,7 +55,7 @@ The Android shell remains Kotlin/Jetpack Compose. This Python engine is a backen
 
 ## App provider settings for video generation (0.6.0)
 
-The Android app can pass its saved provider URL, model, and API key to the engine for a single generation job. The engine keeps those values in memory for that job only and does not write them to its configuration file or job status response. The app sends this secret only when the engine URL uses HTTPS, or a local loopback address used for development. For a plain HTTP LAN address, the app deliberately does not transmit the key; configure the engine with environment variables instead.
+The Android app can pass its saved primary and backup provider URLs, models, and API keys to the engine for a single generation job. The engine keeps those values in memory for that job only and does not write them to its configuration file or job status response. The primary provider is used for planning and every QA pass; the backup provider is tried automatically if the primary fails. The app sends this secret only when the engine URL uses HTTPS, or a local loopback address used for development. For a plain HTTP LAN address, the app deliberately does not transmit the key; configure the engine with environment variables instead.
 
 The provider settings are used for both initial storyboard planning and every storyboard QA pass. If no provider settings are included in the request, the engine uses its server-side environment/configuration as before.
 
