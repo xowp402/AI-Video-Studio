@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +56,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -133,6 +135,10 @@ private fun StudioApp(context: Context) {
     var selectedPage by rememberSaveable { mutableStateOf(CHAT_PAGE) }
     var sending by remember { mutableStateOf(false) }
     var chatError by remember { mutableStateOf<String?>(null) }
+    var sessionMenuId by remember { mutableStateOf<String?>(null) }
+    var renameTargetId by remember { mutableStateOf<String?>(null) }
+    var renameValue by rememberSaveable { mutableStateOf("") }
+    var deleteTargetId by remember { mutableStateOf<String?>(null) }
     val drawerState = androidx.compose.material3.rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -185,15 +191,118 @@ private fun StudioApp(context: Context) {
                         icon = { Icon(Icons.Default.Add, contentDescription = null) }
                     )
                     sessions.forEach { session ->
-                        NavigationDrawerItem(
-                            label = { Text(session.title, maxLines = 1) },
-                            selected = selectedPage == CHAT_PAGE && activeChatId == session.id,
-                            onClick = {
-                                persistActiveSession(context, sessions, activeChatId, messages)
-                                activeChatId = session.id
-                                selectedPage = CHAT_PAGE
-                                chatError = null
-                                scope.launch { drawerState.close() }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selectedPage == CHAT_PAGE && activeChatId == session.id)
+                                        Color(0xFF302B49) else Color.Transparent
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        persistActiveSession(context, sessions, activeChatId, messages)
+                                        activeChatId = session.id
+                                        selectedPage = CHAT_PAGE
+                                        chatError = null
+                                        scope.launch { drawerState.close() }
+                                    },
+                                    onLongClick = {
+                                        sessionMenuId = session.id
+                                    }
+                                )
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(session.title, maxLines = 1, modifier = Modifier.weight(1f))
+                            if (sessionMenuId == session.id) {
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = true,
+                                    onDismissRequest = { sessionMenuId = null }
+                                ) {
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text("تغییر نام") },
+                                        onClick = {
+                                            renameTargetId = session.id
+                                            renameValue = session.title
+                                            sessionMenuId = null
+                                        }
+                                    )
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text("حذف گفت‌وگو") },
+                                        onClick = {
+                                            deleteTargetId = session.id
+                                            sessionMenuId = null
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    renameTargetId?.let { targetId ->
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { renameTargetId = null },
+                            title = { Text("تغییر نام گفت‌وگو") },
+                            text = {
+                                OutlinedTextField(
+                                    value = renameValue,
+                                    onValueChange = { renameValue = it.take(60) },
+                                    singleLine = true,
+                                    label = { Text("نام جدید") }
+                                )
+                            },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    val index = sessions.indexOfFirst { it.id == targetId }
+                                    val cleanName = renameValue.trim()
+                                    if (index >= 0 && cleanName.isNotEmpty()) {
+                                        sessions[index] = sessions[index].copy(
+                                            title = cleanName,
+                                            updatedAt = System.currentTimeMillis()
+                                        )
+                                        saveSessions(context, sessions)
+                                    }
+                                    renameTargetId = null
+                                }) { Text("ذخیره") }
+                            },
+                            dismissButton = {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    renameTargetId = null
+                                }) { Text("انصراف") }
+                            }
+                        )
+                    }
+                    deleteTargetId?.let { targetId ->
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { deleteTargetId = null },
+                            title = { Text("حذف گفت‌وگو؟") },
+                            text = { Text("این گفت‌وگو و پیام‌های ذخیره‌شده‌اش حذف می‌شوند. پروژه‌هایی که به آن پیوند دارند نیز دیگر آن را نمایش نمی‌دهند.") },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    sessions.removeAll { it.id == targetId }
+                                    if (sessions.isEmpty()) {
+                                        sessions.add(
+                                            ChatSession(
+                                                java.util.UUID.randomUUID().toString(),
+                                                "گفت‌وگوی جدید",
+                                                System.currentTimeMillis(),
+                                                emptyList()
+                                            )
+                                        )
+                                    }
+                                    if (activeChatId == targetId) {
+                                        activeChatId = sessions.first().id
+                                        selectedPage = CHAT_PAGE
+                                        chatError = null
+                                    }
+                                    saveSessions(context, sessions)
+                                    deleteTargetId = null
+                                }) { Text("حذف") }
+                            },
+                            dismissButton = {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    deleteTargetId = null
+                                }) { Text("انصراف") }
                             }
                         )
                     }
