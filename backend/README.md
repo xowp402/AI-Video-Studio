@@ -30,7 +30,7 @@ For the HTTP API:
 uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
-`GET /health` checks the service. `POST /v1/generate` accepts `{"prompt":"...","qa_passes":2}`.
+`GET /health` checks the service. `POST /v1/generate` accepts `{"prompt":"...","qa_passes":1}` and returns a `job_id` plus a relative `video_url`. Download the completed MP4 with `GET /v1/videos/{job_id}`. Generation is synchronous, so clients should allow several minutes for rendering.
 
 Optional multilingual TTS adapter: install `edge-tts`, then call `app.video.audio.synthesize_narration`. It requires internet access. Android's native TextToSpeech adapter is intended for the APK integration milestone.
 
@@ -48,3 +48,14 @@ The original Python files are not rewritten or appended at runtime. The CLI impo
 ## Android status
 
 The Android shell remains Kotlin/Jetpack Compose. This Python engine is a backend module, not yet embedded in the APK. A complete on-device APK requires an Android SDK/Gradle build environment and a deliberate Python runtime integration (or a local service packaged with the app). The current build container has no Android SDK or Gradle, so it cannot honestly produce or verify an installable APK here.
+
+
+## Android video-generation connection (0.4.0)
+
+The Android app's **تولید ویدیو** screen connects to this HTTP service:
+1. Start the engine with `uvicorn app.main:app --host 0.0.0.0 --port 8765`.
+2. Configure `AVS_API_BASE_URL`, `AVS_API_KEY`, and `AVS_MODEL` on the computer running the engine. Do not put a real key in source control.
+3. On the phone, enter the computer's reachable LAN address, for example `http://192.168.1.20:8765`. The emulator default `http://10.0.2.2:8765` is only for an Android emulator on the same host computer.
+4. Test the connection, enter a prompt, and start generation. The app downloads the returned MP4 and saves it to **Movies/AI Video Studio**.
+
+Keep this engine on a trusted private network or behind HTTPS and appropriate access controls. The current first milestone does not provide user authentication, remote job queues, or on-device offline rendering. The text-chat provider settings in Android and the engine's server-side provider settings are separate configurations.
