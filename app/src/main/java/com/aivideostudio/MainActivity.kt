@@ -97,7 +97,10 @@ data class ProjectGroup(val id: String, val title: String, val createdAt: Long, 
 data class ProviderConfig(
     val baseUrl: String = "https://api.openai.com/v1",
     val apiKey: String = "",
-    val model: String = "gpt-4o-mini"
+    val model: String = "gpt-4o-mini",
+    val fallbackBaseUrl: String = "",
+    val fallbackApiKey: String = "",
+    val fallbackModel: String = ""
 )
 
 class MainActivity : ComponentActivity() {
@@ -450,10 +453,15 @@ private fun ChatContent(messages: List<ChatMessage>, sending: Boolean, modifier:
 
 @Composable
 private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifier) {
-    var baseUrl by remember { mutableStateOf(ProviderStore.load(context).baseUrl) }
-    var apiKey by remember { mutableStateOf(ProviderStore.load(context).apiKey) }
-    var model by remember { mutableStateOf(ProviderStore.load(context).model) }
+    val savedConfig = remember { ProviderStore.load(context) }
+    var baseUrl by remember { mutableStateOf(savedConfig.baseUrl) }
+    var apiKey by remember { mutableStateOf(savedConfig.apiKey) }
+    var model by remember { mutableStateOf(savedConfig.model) }
+    var fallbackBaseUrl by remember { mutableStateOf(savedConfig.fallbackBaseUrl) }
+    var fallbackApiKey by remember { mutableStateOf(savedConfig.fallbackApiKey) }
+    var fallbackModel by remember { mutableStateOf(savedConfig.fallbackModel) }
     var showKey by remember { mutableStateOf(false) }
+    var showFallbackKey by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("کلید API فقط روی همین دستگاه ذخیره می‌شود.") }
     var busy by remember { mutableStateOf(false) }
     var availableModels by remember { mutableStateOf(emptyList<String>()) }
@@ -491,7 +499,8 @@ private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifi
         )
         Button(
             onClick = {
-                val config = ProviderConfig(baseUrl.trim().trimEnd('/'), apiKey.trim(), model.trim())
+                val config = ProviderConfig(baseUrl.trim().trimEnd('/'), apiKey.trim(), model.trim(),
+                    fallbackBaseUrl.trim().trimEnd('/'), fallbackApiKey.trim(), fallbackModel.trim())
                 if (config.baseUrl.isBlank() || config.apiKey.isBlank()) {
                     status = "برای دریافت فهرست مدل‌ها، آدرس و کلید API را وارد کن."
                 } else {
@@ -537,15 +546,51 @@ private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifi
                 }
             }
         }
-        TextButtonLike(text = if (showKey) "پنهان‌کردن کلید" else "نمایش کلید", enabled = !busy) { showKey = !showKey }
+        TextButtonLike(text = if (showKey) "پنهان‌کردن کلید اصلی" else "نمایش کلید اصلی", enabled = !busy) { showKey = !showKey }
+        Divider(color = Color(0xFF343642))
+        Text("سرویس‌دهنده پشتیبان (اختیاری)", fontWeight = FontWeight.SemiBold)
+        Text("اگر سرویس اصلی خطا بدهد، برنامه به‌طور خودکار این سرویس را امتحان می‌کند.", color = Color(0xFFAAAAB8), style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                fallbackBaseUrl = "https://api.deepseek.com"
+                fallbackModel = "deepseek-chat"
+            }, enabled = !busy) { Text("DeepSeek پشتیبان") }
+            Button(onClick = {
+                fallbackBaseUrl = "https://api.groq.com/openai/v1"
+                fallbackModel = "llama-3.3-70b-versatile"
+            }, enabled = !busy) { Text("Groq پشتیبان") }
+        }
+        OutlinedTextField(
+            value = fallbackBaseUrl, onValueChange = { fallbackBaseUrl = it },
+            modifier = Modifier.fillMaxWidth(), label = { Text("آدرس سرویس پشتیبان") },
+            singleLine = true, enabled = !busy
+        )
+        OutlinedTextField(
+            value = fallbackApiKey, onValueChange = { fallbackApiKey = it },
+            modifier = Modifier.fillMaxWidth(), label = { Text("کلید API پشتیبان") },
+            singleLine = true, enabled = !busy,
+            visualTransformation = if (showFallbackKey) VisualTransformation.None else PasswordVisualTransformation()
+        )
+        OutlinedTextField(
+            value = fallbackModel, onValueChange = { fallbackModel = it },
+            modifier = Modifier.fillMaxWidth(), label = { Text("مدل پشتیبان") },
+            singleLine = true, enabled = !busy
+        )
+        TextButtonLike(
+            text = if (showFallbackKey) "پنهان‌کردن کلید پشتیبان" else "نمایش کلید پشتیبان",
+            enabled = !busy
+        ) { showFallbackKey = !showFallbackKey }
         Button(
             onClick = {
                 val config = ProviderConfig(baseUrl.trim().trimEnd('/'), apiKey.trim(), model.trim())
                 if (config.baseUrl.isBlank() || config.apiKey.isBlank() || config.model.isBlank()) {
-                    status = "هر سه فیلد آدرس، کلید و مدل باید تکمیل شوند."
+                    status = "هر سه فیلد اصلی آدرس، کلید و مدل باید تکمیل شوند."
+                } else if ((config.fallbackBaseUrl.isNotBlank() || config.fallbackModel.isNotBlank()) &&
+                    (config.fallbackBaseUrl.isBlank() || config.fallbackApiKey.isBlank() || config.fallbackModel.isBlank())) {
+                    status = "برای فعال‌کردن سرویس پشتیبان، آدرس، کلید و مدل آن را کامل وارد کن."
                 } else {
                     ProviderStore.save(context, config)
-                    status = "تنظیمات روی دستگاه ذخیره شد."
+                    status = "تنظیمات اصلی و پشتیبان روی دستگاه ذخیره شدند."
                 }
             },
             enabled = !busy,
@@ -794,7 +839,26 @@ private object ProviderApi {
                 payload.put(JSONObject().put("role", "user").put("content", parts))
             }
         }
-        return request(config, payload, 1200)
+        return try {
+            request(config, payload, 1200)
+        } catch (primaryError: Exception) {
+            if (config.fallbackBaseUrl.isBlank() || config.fallbackApiKey.isBlank() || config.fallbackModel.isBlank()) {
+                throw primaryError
+            }
+            try {
+                request(
+                    ProviderConfig(config.fallbackBaseUrl, config.fallbackApiKey, config.fallbackModel),
+                    payload,
+                    1200
+                )
+            } catch (fallbackError: Exception) {
+                throw IllegalStateException(
+                    "سرویس اصلی و پشتیبان هر دو ناموفق بودند. خطای اصلی: " +
+                        (primaryError.message ?: "نامشخص") + "؛ خطای پشتیبان: " +
+                        (fallbackError.message ?: "نامشخص")
+                )
+            }
+        }
     }
 
     private fun request(config: ProviderConfig, messages: JSONArray, maxTokens: Int): String {
@@ -837,7 +901,10 @@ private object ProviderStore {
         return ProviderConfig(
             baseUrl = prefs.getString("base_url", "https://api.openai.com/v1") ?: "https://api.openai.com/v1",
             apiKey = encrypted?.let { decrypt(it) }.orEmpty(),
-            model = prefs.getString("model", "gpt-4o-mini") ?: "gpt-4o-mini"
+            model = prefs.getString("model", "gpt-4o-mini") ?: "gpt-4o-mini",
+            fallbackBaseUrl = prefs.getString("fallback_base_url", "").orEmpty(),
+            fallbackApiKey = prefs.getString("fallback_api_key", null)?.let { decrypt(it) }.orEmpty(),
+            fallbackModel = prefs.getString("fallback_model", "").orEmpty()
         )
     }
 
@@ -846,6 +913,9 @@ private object ProviderStore {
             .putString("base_url", config.baseUrl)
             .putString("api_key", if (config.apiKey.isBlank()) "" else encrypt(config.apiKey))
             .putString("model", config.model)
+            .putString("fallback_base_url", config.fallbackBaseUrl)
+            .putString("fallback_api_key", if (config.fallbackApiKey.isBlank()) "" else encrypt(config.fallbackApiKey))
+            .putString("fallback_model", config.fallbackModel)
             .apply()
     }
 
