@@ -13,7 +13,7 @@ from .prompt_engine import create_plan
 from .video.renderer import render_video
 from .video.audio import synthesize_narration, mux_audio
 
-app = FastAPI(title="AI Video Studio Engine", version="0.5.0")
+app = FastAPI(title="AI Video Studio Engine", version="0.6.0")
 OUTPUT_DIR = Path(__file__).resolve().parents[2] / "outputs"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 JOBS: dict[str, dict] = {}
@@ -96,7 +96,7 @@ def _process_job(job_id: str, prompt: str, qa_passes: int, provider_config: Prov
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "avs-render-engine", "version": "0.5.0"}
+    return {"status": "ok", "service": "avs-render-engine", "version": "0.6.0"}
 
 
 @app.post("/v1/generate", status_code=202)
