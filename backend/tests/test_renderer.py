@@ -125,3 +125,31 @@ def test_generate_rejects_non_https_fallback_provider():
     with pytest.raises(HTTPException) as error:
         main.generate(request, BackgroundTasks())
     assert error.value.status_code == 422
+
+
+def test_engine_token_protects_generation_and_job_endpoints(monkeypatch):
+    import pytest
+    from fastapi import BackgroundTasks, HTTPException
+    from app import main
+
+    monkeypatch.setenv("AVS_ENGINE_API_TOKEN", "a-long-test-token")
+    request = main.GenerateRequest(prompt="یک ویدیوی آزمایشی بساز", qa_passes=0)
+    with pytest.raises(HTTPException) as missing:
+        main.generate(request, BackgroundTasks())
+    assert missing.value.status_code == 401
+
+    response = main.generate(
+        request,
+        BackgroundTasks(),
+        engine_token="a-long-test-token",
+    )
+    assert main.get_job(response["job_id"], engine_token="a-long-test-token")["status"] == "queued"
+    with pytest.raises(HTTPException) as invalid:
+        main.get_job(response["job_id"], engine_token="wrong-token")
+    assert invalid.value.status_code == 401
+
+
+def test_engine_token_disabled_when_not_configured(monkeypatch):
+    from app.main import _require_engine_token
+    monkeypatch.delenv("AVS_ENGINE_API_TOKEN", raising=False)
+    _require_engine_token(None)
