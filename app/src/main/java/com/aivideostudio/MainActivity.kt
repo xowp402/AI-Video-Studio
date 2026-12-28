@@ -844,8 +844,10 @@ private fun loadLegacyMessages(context: Context): List<ChatMessage> = runCatchin
 private fun persistActiveSession(context: Context, sessions: MutableList<ChatSession>, activeId: String, messages: List<ChatMessage>) {
     val index = sessions.indexOfFirst { it.id == activeId }
     if (index < 0) return
-    val title = messages.firstOrNull { it.fromUser && it.attachmentName == null }?.text
+    val generatedTitle = messages.firstOrNull { it.fromUser && it.attachmentName == null }?.text
         ?.replace(Regex("\\s+"), " ")?.trim()?.take(36)?.takeIf { it.isNotBlank() } ?: "گفت‌وگوی جدید"
+    val existingTitle = sessions[index].title
+    val title = if (existingTitle == "گفت‌وگوی جدید") generatedTitle else existingTitle
     sessions[index] = sessions[index].copy(title = title, updatedAt = System.currentTimeMillis(), messages = messages.toList())
     saveSessions(context, sessions)
 }
