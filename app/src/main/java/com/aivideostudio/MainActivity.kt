@@ -898,7 +898,7 @@ private object ProviderApi {
     }
 }
 
-private object ProviderStore {
+object ProviderStore {
     private const val PREFS = "avs_provider"
     private const val KEY_ALIAS = "avs_provider_key_v1"
 
