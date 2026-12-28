@@ -7,6 +7,7 @@ on:
       - avs/github-actions-apk-build
     paths:
       - bootstrap/chunks/**
+      - app/**
       - .github/workflows/build-apk.yml
   workflow_dispatch:
 
