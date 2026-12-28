@@ -34,6 +34,11 @@ jobs:
             git push
           fi
 
+      - name: Install FFmpeg for MP4 renderer tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
