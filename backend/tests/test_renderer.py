@@ -22,23 +22,40 @@ def test_render_mp4(tmp_path):
     assert output.exists() and output.stat().st_size>1000
 
 
-def test_generate_returns_download_url(monkeypatch, tmp_path):
+def test_generate_job_tracks_progress_and_returns_download_url(monkeypatch, tmp_path):
     from app import main
     plan = sample_plan()
     monkeypatch.setattr(main, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(main, "create_plan", lambda prompt, passes: plan)
 
-    def fake_render(_plan, destination):
+    def fake_render(_plan, destination, progress_callback=None):
         Path(destination).write_bytes(b"fake-mp4-content")
+        if progress_callback:
+            progress_callback(1.0)
 
     monkeypatch.setattr(main, "render_video", fake_render)
     monkeypatch.setattr(main, "synthesize_narration", lambda *args: None)
 
-    result = main.generate(main.GenerateRequest(prompt="یک ویدیوی آزمایشی بساز", qa_passes=0))
-    assert result["status"] == "completed"
-    assert result["video_url"] == f"/v1/videos/{result['job_id']}"
-    assert (tmp_path / f"{result['job_id']}.mp4").read_bytes() == b"fake-mp4-content"
+    job_id = "abc123def456"
+    main.JOBS[job_id] = {"job_id": job_id, "status": "queued", "progress": 0}
+    main._process_job(job_id, "یک ویدیوی آزمایشی بساز", 0)
 
+    job = main.get_job(job_id)
+    assert job["status"] == "completed"
+    assert job["progress"] == 100
+    assert job["video_url"] == f"/v1/videos/{job_id}"
+    assert job["scene_count"] == 3
+    assert (tmp_path / f"{job_id}.mp4").read_bytes() == b"fake-mp4-content"
+
+
+def test_unknown_job_returns_404():
+    import pytest
+    from fastapi import HTTPException
+    from app.main import get_job
+
+    with pytest.raises(HTTPException) as error:
+        get_job("unknown12345")
+    assert error.value.status_code == 404
 
 def test_video_download_rejects_invalid_job_id():
     import pytest
