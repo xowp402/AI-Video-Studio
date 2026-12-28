@@ -55,6 +55,31 @@ def test_generate_job_tracks_progress_and_returns_download_url(monkeypatch, tmp_
     assert job["video_url"] == f"/v1/videos/{job_id}"
     assert job["scene_count"] == 3
     assert (tmp_path / f"{job_id}.mp4").read_bytes() == b"fake-mp4-content"
+    saved_state = tmp_path / ".jobs" / f"{job_id}.json"
+    assert saved_state.is_file()
+    assert main._load_jobs(tmp_path)[job_id]["status"] == "completed"
+
+
+def test_engine_restart_marks_interrupted_jobs_failed(tmp_path):
+    import json
+    from app.main import _load_jobs
+
+    state_dir = tmp_path / ".jobs"
+    state_dir.mkdir()
+    job_id = "012345abcdef"
+    (state_dir / f"{job_id}.json").write_text(json.dumps({
+        "job_id": job_id,
+        "status": "rendering",
+        "progress": 45,
+        "message": "در حال رندر",
+    }), encoding="utf-8")
+
+    restored = _load_jobs(tmp_path)
+    assert restored[job_id]["status"] == "failed"
+    assert restored[job_id]["progress"] == 100
+    assert "restarted" in restored[job_id]["error"]
+    persisted = json.loads((state_dir / f"{job_id}.json").read_text(encoding="utf-8"))
+    assert persisted["status"] == "failed"
 
 
 def test_unknown_job_returns_404():
