@@ -87,6 +87,7 @@ data class ChatMessage(
 )
 
 data class ChatSession(val id: String, val title: String, val updatedAt: Long, val messages: List<ChatMessage>)
+data class ProjectGroup(val id: String, val title: String, val createdAt: Long, val chatIds: List<String>)
 
 data class ProviderConfig(
     val baseUrl: String = "https://api.openai.com/v1",
@@ -284,6 +285,7 @@ private fun StudioApp(context: Context) {
                 CHAT_PAGE -> ChatContent(messages, sending, Modifier.padding(padding))
                 SETTINGS_PAGE, AI_PAGE -> ProviderSettingsScreen(context, Modifier.padding(padding))
                 "تولید ویدیو" -> VideoGenerationScreen(context, Modifier.padding(padding))
+                "پروژه‌های من" -> ProjectsScreen(context, sessions, activeChatId, Modifier.padding(padding))
                 else -> FeaturePlaceholder(selectedPage, Modifier.padding(padding))
             }
         }
@@ -418,6 +420,97 @@ private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifi
 @Composable
 private fun TextButtonLike(text: String, enabled: Boolean, onClick: () -> Unit) {
     androidx.compose.material3.TextButton(onClick = onClick, enabled = enabled) { Text(text) }
+}
+
+@Composable
+private fun ProjectsScreen(
+    context: Context,
+    sessions: List<ChatSession>,
+    activeChatId: String,
+    modifier: Modifier = Modifier
+) {
+    val projects = remember { mutableStateListOf<ProjectGroup>().apply { addAll(loadProjects(context)) } }
+    var projectName by rememberSaveable { mutableStateOf("") }
+    var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedProject = projects.firstOrNull { it.id == selectedProjectId }
+
+    Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("پروژه‌های من", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("هر پروژه می‌تواند چند گفت‌وگوی مرتبط را کنار هم نگه دارد.", color = Color(0xFFAAAAB8))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = projectName,
+                onValueChange = { projectName = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                label = { Text("نام پروژه جدید") }
+            )
+            Button(onClick = {
+                val name = projectName.trim()
+                if (name.isNotEmpty()) {
+                    val project = ProjectGroup(java.util.UUID.randomUUID().toString(), name.take(48),
+                        System.currentTimeMillis(), emptyList())
+                    projects.add(0, project)
+                    saveProjects(context, projects)
+                    selectedProjectId = project.id
+                    projectName = ""
+                }
+            }, enabled = projectName.isNotBlank()) { Text("ساخت") }
+        }
+        if (projects.isEmpty()) {
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Text("هنوز پروژه‌ای نساخته‌ای.", color = Color(0xFFAAAAB8))
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                items(projects, key = { it.id }) { project ->
+                    Surface(
+                        color = if (selectedProjectId == project.id) Color(0xFF302B49) else Color(0xFF1D2029),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text(project.title, fontWeight = FontWeight.SemiBold)
+                            Text("${project.chatIds.size} گفت‌وگو", color = Color(0xFFAAAAB8), style = MaterialTheme.typography.bodySmall)
+                            Button(onClick = { selectedProjectId = project.id }) { Text("نمایش پروژه") }
+                        }
+                    }
+                }
+            }
+        }
+        selectedProject?.let { project ->
+            Divider(color = Color(0xFF343642))
+            Text("محتوای پروژه: ${project.title}", fontWeight = FontWeight.SemiBold)
+            val linkedChats = sessions.filter { it.id in project.chatIds }
+            if (linkedChats.isEmpty()) {
+                Text("هنوز گفت‌وگویی به این پروژه اضافه نشده است.", color = Color(0xFFAAAAB8))
+            } else {
+                linkedChats.forEach { Text("• ${it.title}", color = Color(0xFFD8D5E8)) }
+            }
+            val active = sessions.firstOrNull { it.id == activeChatId }
+            Button(
+                onClick = {
+                    if (active != null && active.id !in project.chatIds) {
+                        val index = projects.indexOfFirst { it.id == project.id }
+                        if (index >= 0) {
+                            projects[index] = project.copy(chatIds = project.chatIds + active.id)
+                            saveProjects(context, projects)
+                        }
+                    }
+                },
+                enabled = active != null && active.id !in project.chatIds,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("افزودن گفت‌وگوی فعلی به این پروژه") }
+            androidx.compose.material3.TextButton(
+                onClick = {
+                    projects.removeAll { it.id == project.id }
+                    saveProjects(context, projects)
+                    selectedProjectId = null
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("حذف پروژه") }
+        }
+    }
 }
 
 @Composable
@@ -605,4 +698,30 @@ private fun saveSessions(context: Context, sessions: List<ChatSession>) {
     }
     context.getSharedPreferences("studio_local", Context.MODE_PRIVATE).edit()
         .putString("sessions", array.toString()).apply()
+}
+
+private fun loadProjects(context: Context): List<ProjectGroup> = runCatching {
+    val raw = context.getSharedPreferences("studio_local", Context.MODE_PRIVATE)
+        .getString("projects", "[]") ?: "[]"
+    val array = JSONArray(raw)
+    buildList {
+        for (i in 0 until array.length()) {
+            val item = array.getJSONObject(i)
+            val ids = item.optJSONArray("chatIds") ?: JSONArray()
+            add(ProjectGroup(item.getString("id"), item.getString("title"), item.optLong("createdAt", 0L),
+                buildList { for (j in 0 until ids.length()) add(ids.getString(j)) }))
+        }
+    }
+}.getOrDefault(emptyList())
+
+private fun saveProjects(context: Context, projects: List<ProjectGroup>) {
+    val array = JSONArray()
+    projects.forEach { project ->
+        val ids = JSONArray()
+        project.chatIds.forEach { ids.put(it) }
+        array.put(JSONObject().put("id", project.id).put("title", project.title)
+            .put("createdAt", project.createdAt).put("chatIds", ids))
+    }
+    context.getSharedPreferences("studio_local", Context.MODE_PRIVATE).edit()
+        .putString("projects", array.toString()).apply()
 }
