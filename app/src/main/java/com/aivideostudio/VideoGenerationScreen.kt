@@ -114,8 +114,12 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
                     status = "در حال ثبت درخواست ساخت ویدیو…"
                     try {
                         val savedProvider = ProviderStore.load(context)
+                        val fallbackIsSafe = savedProvider.fallbackApiKey.isBlank() ||
+                            savedProvider.fallbackBaseUrl.startsWith("https://", ignoreCase = true)
                         val canTransferProvider = savedProvider.apiKey.isNotBlank() &&
-                            canSafelySendProviderConfig(base) && savedProvider.baseUrl.startsWith("https://", ignoreCase = true)
+                            canSafelySendProviderConfig(base) &&
+                            savedProvider.baseUrl.startsWith("https://", ignoreCase = true) &&
+                            fallbackIsSafe
                         if (savedProvider.apiKey.isNotBlank() && !canTransferProvider) {
                             status = "برای امنیت، تنظیمات API فقط وقتی به موتور فرستاده می‌شوند که نشانی موتور محلی/HTTPS و نشانی سرویس‌دهنده HTTPS باشد؛ در غیر این صورت موتور از تنظیمات محیطی خودش استفاده می‌کند."
                         }
@@ -236,6 +240,11 @@ private fun submitGeneration(baseUrl: String, prompt: String, provider: Provider
         payload.put("provider_base_url", config.baseUrl)
             .put("provider_api_key", config.apiKey)
             .put("provider_model", config.model)
+        if (config.fallbackApiKey.isNotBlank()) {
+            payload.put("fallback_base_url", config.fallbackBaseUrl)
+                .put("fallback_api_key", config.fallbackApiKey)
+                .put("fallback_model", config.fallbackModel)
+        }
     }
     request.outputStream.use {
         it.write(payload.toString().toByteArray(Charsets.UTF_8))
