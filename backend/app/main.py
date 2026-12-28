@@ -32,12 +32,24 @@ def generate(req: GenerateRequest):
     try:
         plan = create_plan(req.prompt, req.qa_passes)
         render_video(plan, str(silent_output))
-        audio = synthesize_narration(plan.narration_full, plan.language, str(audio_path))
+        audio_error = None
+        try:
+            audio = synthesize_narration(plan.narration_full, plan.language, str(audio_path))
+        except Exception as exc:
+            audio = None
+            audio_error = str(exc)[:500]
+
         if audio:
-            mux_audio(str(silent_output), audio, str(final_output))
+            try:
+                mux_audio(str(silent_output), audio, str(final_output))
+                audio_included = True
+            except Exception as exc:
+                audio_error = str(exc)[:500]
+                silent_output.replace(final_output)
+                audio_included = False
+            finally:
+                audio_path.unlink(missing_ok=True)
             silent_output.unlink(missing_ok=True)
-            audio_path.unlink(missing_ok=True)
-            audio_included = True
         else:
             silent_output.replace(final_output)
             audio_included = False
@@ -46,6 +58,7 @@ def generate(req: GenerateRequest):
             "status": "completed",
             "video_url": f"/v1/videos/{job_id}",
             "audio_included": audio_included,
+            "audio_error": audio_error,
             "duration_seconds": sum(scene.duration for scene in plan.scenes),
             "plan": plan.to_dict(),
         }
