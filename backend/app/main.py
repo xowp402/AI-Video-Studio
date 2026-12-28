@@ -1,8 +1,10 @@
 from pathlib import Path
 from threading import Lock
+import os
+import hmac
 import uuid
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Header
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from urllib.parse import urlsplit
@@ -29,6 +31,12 @@ class GenerateRequest(BaseModel):
     fallback_base_url: str | None = Field(default=None, max_length=2048)
     fallback_api_key: str | None = Field(default=None, max_length=2048)
     fallback_model: str | None = Field(default=None, max_length=256)
+
+
+def _require_engine_token(token: str | None):
+    expected = os.getenv("AVS_ENGINE_API_TOKEN", "").strip()
+    if expected and (not token or not hmac.compare_digest(token, expected)):
+        raise HTTPException(status_code=401, detail="Invalid or missing engine token")
 
 
 def _update_job(job_id: str, **values):
@@ -103,7 +111,12 @@ def health():
 
 
 @app.post("/v1/generate", status_code=202)
-def generate(req: GenerateRequest, background_tasks: BackgroundTasks):
+def generate(
+    req: GenerateRequest,
+    background_tasks: BackgroundTasks,
+    engine_token: str | None = Header(default=None, alias="X-AVS-Engine-Token"),
+):
+    _require_engine_token(engine_token)
     provider_values = (req.provider_base_url, req.provider_api_key, req.provider_model)
     fallback_values = (req.fallback_base_url, req.fallback_api_key, req.fallback_model)
     provider_config = None
@@ -140,7 +153,11 @@ def generate(req: GenerateRequest, background_tasks: BackgroundTasks):
 
 
 @app.get("/v1/jobs/{job_id}")
-def get_job(job_id: str):
+def get_job(
+    job_id: str,
+    engine_token: str | None = Header(default=None, alias="X-AVS-Engine-Token"),
+):
+    _require_engine_token(engine_token)
     with JOBS_LOCK:
         job = JOBS.get(job_id)
         if job is None:
@@ -149,7 +166,11 @@ def get_job(job_id: str):
 
 
 @app.get("/v1/videos/{job_id}")
-def download_video(job_id: str):
+def download_video(
+    job_id: str,
+    engine_token: str | None = Header(default=None, alias="X-AVS-Engine-Token"),
+):
+    _require_engine_token(engine_token)
     if len(job_id) != 12 or not all(c in "0123456789abcdef" for c in job_id):
         raise HTTPException(status_code=404, detail="Video not found")
     video_path = OUTPUT_DIR / f"{job_id}.mp4"
