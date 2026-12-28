@@ -7,7 +7,7 @@ AI Video Studio is an Android-first project for AI-assisted video planning, gene
 - Kotlin + Jetpack Compose Android interface with persistent chats and project groups.
 - Long-press chat actions for rename and delete.
 - OpenAI-compatible chat provider configuration, encrypted API-key storage, model discovery, and optional backup provider.
-- Chat attachments: image and text-based files are converted into supported chat content; other formats are explicitly rejected until implemented.
+- Chat attachments: images, text-based files, and text-extractable PDFs are converted into supported chat content. PDF processing is limited to 12 MB and 80 pages; scanned/image-only or encrypted PDFs are not OCR-processed. Unsupported formats are explicitly rejected.
 - Python/FastAPI video engine with storyboard planning, QA passes, layered rendering, FFmpeg MP4 output, optional narration, job progress, and download endpoints.
 - Android video screen with job polling, MP4 saving to Movies/AI Video Studio, and recent-video history.
 - Optional engine access token, stored encrypted on Android and checked by the backend when configured.
