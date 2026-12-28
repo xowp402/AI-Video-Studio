@@ -1,4 +1,5 @@
 name: AI Video Studio APK
+# Rebuild trigger: use GitHub-hosted Android and Python build environments.
 
 on:
   push:
