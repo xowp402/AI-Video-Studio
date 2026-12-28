@@ -5,7 +5,7 @@ on:
     branches:
       - avs/github-actions-apk-build
     paths:
-      - bootstrap/source.zip
+      - bootstrap/chunks/**
       - .github/workflows/build-apk.yml
   workflow_dispatch:
 
@@ -20,8 +20,10 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Expand source files into repository
+      - name: Reconstruct and expand source archive
         run: |
+          cat bootstrap/chunks/part*.txt | base64 --decode > bootstrap/source.zip
+          unzip -t bootstrap/source.zip
           unzip -oq bootstrap/source.zip -d .
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
