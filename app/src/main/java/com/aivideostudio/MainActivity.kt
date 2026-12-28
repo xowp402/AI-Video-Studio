@@ -368,10 +368,15 @@ private fun StudioApp(context: Context) {
                             IconButton(
                                 onClick = {
                                     val clean = draft.trim()
-                                    if (clean.isNotEmpty() && !sending) {
+                                    val pendingAttachment = messages.lastOrNull()?.let {
+                                        it.fromUser && it.attachmentUri != null
+                                    } == true
+                                    if ((clean.isNotEmpty() || pendingAttachment) && !sending) {
                                         draft = ""
                                         chatError = null
-                                        messages.add(ChatMessage(System.currentTimeMillis(), clean, true))
+                                        if (clean.isNotEmpty()) {
+                                            messages.add(ChatMessage(System.currentTimeMillis(), clean, true))
+                                        }
                                         persistActiveSession(context, sessions, activeChatId, messages)
                                         sending = true
                                         scope.launch {
@@ -389,7 +394,8 @@ private fun StudioApp(context: Context) {
                                         }
                                     }
                                 },
-                                enabled = draft.isNotBlank() && !sending
+                                enabled = (draft.isNotBlank() ||
+                                    messages.lastOrNull()?.let { it.fromUser && it.attachmentUri != null } == true) && !sending
                             ) {
                                 Icon(Icons.Default.Send, contentDescription = "ارسال", tint = MaterialTheme.colorScheme.primary)
                             }
