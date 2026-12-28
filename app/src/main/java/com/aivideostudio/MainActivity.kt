@@ -344,7 +344,6 @@ private fun ProviderSettingsScreen(context: Context, modifier: Modifier = Modifi
             visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = { Text(if (showKey) "پنهان" else "نمایش", modifier = Modifier.padding(8.dp)) }
         )
-        androidx.compose.foundation.clickable
         OutlinedTextField(
             value = model, onValueChange = { model = it }, modifier = Modifier.fillMaxWidth(),
             label = { Text("نام مدل") }, singleLine = true, enabled = !busy
