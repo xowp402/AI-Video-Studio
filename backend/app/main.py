@@ -1,5 +1,6 @@
 from pathlib import Path
 from threading import Lock
+import json
 import os
 import hmac
 import uuid
@@ -18,8 +19,47 @@ from .video.audio import synthesize_narration, mux_audio
 app = FastAPI(title="AI Video Studio Engine", version="0.6.0")
 OUTPUT_DIR = Path(__file__).resolve().parents[2] / "outputs"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-JOBS: dict[str, dict] = {}
 JOBS_LOCK = Lock()
+
+
+def _persist_job(job: dict, output_dir: Path | None = None):
+    directory = (output_dir or OUTPUT_DIR) / ".jobs"
+    directory.mkdir(parents=True, exist_ok=True)
+    job_id = str(job.get("job_id", ""))
+    if len(job_id) != 12 or not all(char in "0123456789abcdef" for char in job_id):
+        raise ValueError("Invalid job id for persistence")
+    destination = directory / f"{job_id}.json"
+    temporary = directory / f"{job_id}.json.tmp"
+    temporary.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(destination)
+
+
+def _load_jobs(output_dir: Path) -> dict[str, dict]:
+    directory = output_dir / ".jobs"
+    directory.mkdir(parents=True, exist_ok=True)
+    loaded: dict[str, dict] = {}
+    active_states = {"queued", "planning", "rendering", "narration"}
+    for state_file in directory.glob("*.json"):
+        try:
+            job = json.loads(state_file.read_text(encoding="utf-8"))
+            job_id = str(job.get("job_id", ""))
+            if len(job_id) != 12 or not all(char in "0123456789abcdef" for char in job_id):
+                continue
+            if job.get("status") in active_states:
+                job.update(
+                    status="failed",
+                    progress=100,
+                    message="موتور پس از شروع این کار دوباره راه‌اندازی شد؛ لطفاً کار تازه‌ای بسازید.",
+                    error="The engine restarted before this job completed.",
+                )
+                _persist_job(job, output_dir)
+            loaded[job_id] = job
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            continue
+    return loaded
+
+
+JOBS: dict[str, dict] = _load_jobs(OUTPUT_DIR)
 
 
 class GenerateRequest(BaseModel):
@@ -43,6 +83,7 @@ def _update_job(job_id: str, **values):
     with JOBS_LOCK:
         if job_id in JOBS:
             JOBS[job_id].update(values)
+            _persist_job(JOBS[job_id])
 
 
 def _process_job(job_id: str, prompt: str, qa_passes: int, provider_config: ProviderConfig | None = None):
@@ -148,6 +189,7 @@ def generate(
             "progress": 0,
             "message": "در صف ساخت ویدیو",
         }
+        _persist_job(JOBS[job_id])
     background_tasks.add_task(_process_job, job_id, req.prompt, req.qa_passes, provider_config)
     return {"job_id": job_id, "status": "queued", "status_url": f"/v1/jobs/{job_id}"}
 
