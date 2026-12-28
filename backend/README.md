@@ -1,4 +1,4 @@
-# AI Video Studio — Python rendering engine (0.3.0)
+# AI Video Studio — Python rendering engine (0.5.0)
 
 ## Provider settings
 
@@ -30,9 +30,9 @@ For the HTTP API:
 uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
-`GET /health` checks the service. `POST /v1/generate` accepts `{"prompt":"...","qa_passes":1}` and returns a `job_id` plus a relative `video_url`. Download the completed MP4 with `GET /v1/videos/{job_id}`. Generation is synchronous, so clients should allow several minutes for rendering.
+`GET /health` checks the service. `POST /v1/generate` accepts `{"prompt":"...","qa_passes":1}` and immediately returns a `job_id` with HTTP 202. Poll `GET /v1/jobs/{job_id}` for `status`, `progress`, and `message`. When status is `completed`, download the MP4 using the returned `video_url` at `GET /v1/videos/{job_id}`. A failed job returns its error in the job status.
 
-Optional multilingual TTS adapter: install `edge-tts`, then call `app.video.audio.synthesize_narration`. It requires internet access. Android's native TextToSpeech adapter is intended for the APK integration milestone.
+Multilingual TTS is installed from `requirements.txt`; the default Persian voice is Farid. TTS requires an internet connection. If narration fails, the renderer still returns the silent MP4 and includes the narration error in the job status.
 
 ## Rendering model
 
