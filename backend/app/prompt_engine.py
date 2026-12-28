@@ -23,8 +23,7 @@ Keep subtitles free of diacritics. Narration may contain correct pronunciation m
 Do not make claims unsupported by the user's prompt. Choose 4-8 scenes for a short 20-40 second video.
 '''
 
-def _chat(messages: list[dict], temperature: float = 0.25, provider=None) -> str:
-    provider = provider or PROVIDER
+def _chat_with_provider(messages: list[dict], temperature: float, provider) -> str:
     if not provider.api_key:
         raise RuntimeError("API key is empty. Set AVS_API_KEY in environment or config.py.")
     payload = json.dumps({"model": provider.model, "messages": messages,
@@ -40,6 +39,28 @@ def _chat(messages: list[dict], temperature: float = 0.25, provider=None) -> str
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:1200]
         raise RuntimeError(f"Provider returned HTTP {exc.code}: {detail}") from exc
+
+
+def _chat(messages: list[dict], temperature: float = 0.25, provider=None) -> str:
+    provider = provider or PROVIDER
+    try:
+        return _chat_with_provider(messages, temperature, provider)
+    except Exception as primary_error:
+        if not (provider.fallback_base_url and provider.fallback_api_key and provider.fallback_model):
+            raise
+        from .config import ProviderConfig
+        fallback = ProviderConfig(
+            base_url=provider.fallback_base_url,
+            api_key=provider.fallback_api_key,
+            model=provider.fallback_model,
+            timeout_seconds=provider.timeout_seconds,
+        )
+        try:
+            return _chat_with_provider(messages, temperature, fallback)
+        except Exception as fallback_error:
+            raise RuntimeError(
+                f"Primary and fallback providers failed. Primary: {primary_error}; fallback: {fallback_error}"
+            ) from fallback_error
 
 def create_plan(prompt: str, passes: int = 2, provider=None) -> VideoPlan:
     """Plan, then run whole-plan QA passes; source files are never rewritten."""
