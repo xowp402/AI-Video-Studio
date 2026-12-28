@@ -173,7 +173,7 @@ private fun StudioApp(context: Context) {
                         icon = { Icon(Icons.Default.Add, contentDescription = null) }
                     )
                     Divider(Modifier.padding(vertical = 12.dp), color = Color(0xFF343642))
-                    listOf(AI_PAGE, "کتابخانه مهارت‌ها و پروتکل‌ها", "سناریو و صحنه‌ها",
+                    listOf(AI_PAGE, "تولید ویدیو", "کتابخانه مهارت‌ها و پروتکل‌ها", "سناریو و صحنه‌ها",
                         "استودیوی صدا", "تدوین و خروجی", "پروژه‌های من", "فایل‌ها و رسانه‌ها", SETTINGS_PAGE
                     ).forEach { item ->
                         NavigationDrawerItem(
