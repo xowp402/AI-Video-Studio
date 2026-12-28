@@ -114,9 +114,10 @@ fun VideoGenerationScreen(context: Context, modifier: Modifier = Modifier) {
                     status = "در حال ثبت درخواست ساخت ویدیو…"
                     try {
                         val savedProvider = ProviderStore.load(context)
-                        val canTransferProvider = savedProvider.apiKey.isNotBlank() && canSafelySendProviderConfig(base)
+                        val canTransferProvider = savedProvider.apiKey.isNotBlank() &&
+                            canSafelySendProviderConfig(base) && savedProvider.baseUrl.startsWith("https://", ignoreCase = true)
                         if (savedProvider.apiKey.isNotBlank() && !canTransferProvider) {
-                            status = "برای امنیت، کلید API از طریق HTTP شبکه ارسال نمی‌شود؛ موتور باید از تنظیمات محیطی خودش استفاده کند یا نشانی HTTPS داشته باشد."
+                            status = "برای امنیت، تنظیمات API فقط وقتی به موتور فرستاده می‌شوند که نشانی موتور محلی/HTTPS و نشانی سرویس‌دهنده HTTPS باشد؛ در غیر این صورت موتور از تنظیمات محیطی خودش استفاده می‌کند."
                         }
                         val providerForEngine = if (canTransferProvider) savedProvider else null
                         val jobId = withContext(Dispatchers.IO) { submitGeneration(base, idea, providerForEngine) }
